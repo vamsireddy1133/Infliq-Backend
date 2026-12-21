@@ -1,0 +1,58 @@
+import { Router } from 'express';
+import { createProxyMiddleware } from 'http-proxy-middleware';
+import swaggerUi from 'swagger-ui-express';
+import { logger, serviceTargets } from '../config';
+import { openApiSpec } from '../openapi';
+
+const mainRoutes = Router();
+
+mainRoutes.get('/docs/openapi.json', (_req, res) => res.json(openApiSpec));
+mainRoutes.use('/docs', swaggerUi.serve, swaggerUi.setup(openApiSpec));
+
+function mountProxy(prefix: string, target: string) {
+  mainRoutes.use(
+    prefix,
+    createProxyMiddleware({
+      target,
+      changeOrigin: true,
+      pathRewrite: (p) => `${prefix}${p}`,
+      on: {
+        error: (err, _req, res) => {
+          logger.error('Upstream proxy error', { prefix, target, error: err.message });
+          if ('status' in res && typeof res.status === 'function') {
+            res.status(502).json({ success: false, code: 'BAD_GATEWAY', error: 'Upstream service unavailable' });
+          }
+        },
+      },
+    })
+  );
+}
+
+// Phase 1 active routes
+mountProxy('/api/auth', serviceTargets.auth);
+mountProxy('/api/users', serviceTargets.auth);
+mountProxy('/api/social', serviceTargets.social);
+mountProxy('/api/posts', serviceTargets.posts);
+mountProxy('/api/media', serviceTargets.posts);
+mountProxy('/api/feed', serviceTargets.feed);
+mountProxy('/api/engagement', serviceTargets.engagement);
+mountProxy('/api/admin', serviceTargets.admin);
+mountProxy('/api/payments', serviceTargets.payments);
+
+// Phase 2 & 3 route placeholders
+for (const [prefix, phase] of [
+  ['/api/chat', 'Phase 2 (chat-notification-service)'],
+  ['/api/search', 'Phase 2 (search-service)'],
+  ['/api/calls', 'Phase 3 (video-calling-service)'],
+  ['/api/live', 'Phase 3 (live-streaming-service)'],
+] as const) {
+  mainRoutes.use(prefix, (_req, res) => {
+    res.status(501).json({
+      success: false,
+      code: 'NOT_IMPLEMENTED',
+      error: `${prefix} is scheduled for ${phase}`,
+    });
+  });
+}
+
+export default mainRoutes;

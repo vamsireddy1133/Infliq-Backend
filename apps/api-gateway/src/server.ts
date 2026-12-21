@@ -1,0 +1,26 @@
+import express from 'express';
+import { createHealthRouter } from '@infliq/shared';
+import { logger, PORT, serviceTargets } from './config';
+import { corsMiddleware, rateLimitMiddleware, securityMiddleware } from './middlewares';
+import mainRoutes from './routes/mainRoutes';
+
+const app = express();
+app.set('trust proxy', 1);
+app.use(securityMiddleware);
+app.use(corsMiddleware);
+app.use(rateLimitMiddleware);
+
+app.use(createHealthRouter('api-gateway'));
+app.use(mainRoutes);
+
+app.use((_req, res) => {
+  res.status(404).json({ success: false, code: 'NOT_FOUND', error: 'Route not found' });
+});
+
+const server = app.listen(PORT, () => {
+  logger.info('API Gateway listening', { port: PORT, docs: `http://localhost:${PORT}/docs`, targets: serviceTargets });
+});
+
+for (const sig of ['SIGTERM', 'SIGINT'] as const) {
+  process.once(sig, () => server.close(() => process.exit(0)));
+}

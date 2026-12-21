@@ -1,0 +1,23 @@
+# Dependencies
+node_modules/
+
+# Compiled TypeScript output
+dist/
+*.tsbuildinfo
+
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p8
+*firebase-adminsdk*.json
+*service-account*.json
+
+# Logs & OS
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+coverage/

@@ -1,0 +1,14 @@
+import dotenv from 'dotenv';
+import path from 'path';
+dotenv.config({ path: path.resolve(__dirname, '../../../../.env') });
+
+import { createLogger, createRedisClient } from '@infliq/shared';
+
+export const logger = createLogger('feed-service');
+export const PORT = Number(process.env.PORT || 3004);
+export const SOCIAL_SERVICE_URL = process.env.SOCIAL_SERVICE_URL || 'http://localhost:3002';
+export const POSTS_SERVICE_URL = process.env.POSTS_SERVICE_URL || 'http://localhost:3003';
+export const INTERNAL_TOKEN = process.env.INTERNAL_SERVICE_TOKEN || 'dev-internal-token';
+
+export const redis = createRedisClient();
+export const subscriber = createRedisClient();

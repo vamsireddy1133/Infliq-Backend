@@ -1,0 +1,28 @@
+{
+  "name": "infliq-backend",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Infliq Phase 1 Microservices Backend (npm workspaces)",
+  "engines": {
+    "node": ">=20.0.0",
+    "npm": ">=10.0.0"
+  },
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "build": "npm run build -w @infliq/shared && npm run build --workspaces --if-present",
+    "typecheck": "npm run build -w @infliq/shared && npm run typecheck --workspaces --if-present",
+    "dev:infra": "docker compose up -d postgres redis",
+    "dev": "concurrently -n gw,auth,social,posts,worker,feed,engage,admin,pay -c cyan,green,yellow,magenta,blue,white,red,gray,greenBright \"npm run dev -w @infliq/api-gateway\" \"npm run dev -w @infliq/auth-user-service\" \"npm run dev -w @infliq/social-graph-service\" \"npm run dev -w @infliq/post-media-service\" \"npm run dev -w @infliq/media-worker\" \"npm run dev -w @infliq/feed-service\" \"npm run dev -w @infliq/engagement-service\" \"npm run dev -w @infliq/admin-service\" \"npm run dev -w @infliq/payment-service\"",
+    "migrate": "npm run migrate --workspaces --if-present",
+    "docker:up": "docker compose up -d --build",
+    "docker:down": "docker compose down"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
+  }
+}

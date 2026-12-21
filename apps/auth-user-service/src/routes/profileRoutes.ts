@@ -1,0 +1,14 @@
+import { Router } from 'express';
+import { mainController } from '../controllers/mainController';
+import { authenticate, internalOnly } from '../middlewares';
+
+export const publicProfileRoutes = Router();
+publicProfileRoutes.get('/me', authenticate, mainController.profile.getMe);
+publicProfileRoutes.patch('/me', authenticate, mainController.profile.updateMe);
+publicProfileRoutes.get('/:id', mainController.profile.getPublicProfile);
+
+export const internalProfileRoutes = Router();
+internalProfileRoutes.post('/summaries', internalOnly, mainController.profile.batchSummaries);
+internalProfileRoutes.get('/', internalOnly, mainController.profile.listUsersInternal);
+internalProfileRoutes.patch('/:id/status', internalOnly, mainController.profile.updateStatusInternal);
+internalProfileRoutes.patch('/:id/verification', internalOnly, mainController.profile.updateVerificationInternal);

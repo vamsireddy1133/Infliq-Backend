@@ -1,0 +1,203 @@
+import bcrypt from 'bcryptjs';
+import type { Request, Response, NextFunction } from 'express';
+import { HttpError } from '@infliq/shared';
+import { AuthModel } from '../models/auth';
+import { ProfileModel, toUserSummary } from '../models/profile';
+import {
+  accountTypeSchema,
+  dataExportSchema,
+  deleteAccountSchema,
+  SettingsModel,
+  updateAccessibilitySchema,
+  updateLanguageSchema,
+  updateNotificationPrefsSchema,
+  verificationRequestSchema,
+} from '../models/settings';
+import { syncUserSummaryCache } from '../services/userCacheService';
+
+function formatPreferences(row: Record<string, unknown>) {
+  return {
+    notifications: {
+      pauseAll: Boolean(row.pause_all_notifications),
+      pushLikesComments: Boolean(row.push_likes_comments),
+      pushMessagesCalls: Boolean(row.push_messages_calls),
+      pushFollowersRequests: Boolean(row.push_followers_requests),
+      pushLiveVideo: Boolean(row.push_live_video),
+      pushRecommendations: Boolean(row.push_recommendations),
+      emailNotifications: Boolean(row.email_notifications),
+    },
+    language: {
+      appLanguage: String(row.app_language || 'en-US'),
+    },
+    accessibility: {
+      increaseContrast: Boolean(row.increase_contrast),
+      reduceMotion: Boolean(row.reduce_motion),
+      autoplayVideos: Boolean(row.autoplay_videos),
+      showCaptions: Boolean(row.show_captions),
+      imageDescriptions: Boolean(row.image_descriptions),
+    },
+  };
+}
+
+// Handles Notification Preferences, Language, Accessibility, Verified, and Tools screens (Mobile & Web)
+export const settingsController = {
+  async getAllPreferences(req: Request, res: Response, next: NextFunction) {
+    try {
+      const prefs = await SettingsModel.getOrCreatePreferences(req.user!.sub);
+      res.json({ success: true, preferences: formatPreferences(prefs) });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async updateNotificationPreferences(req: Request, res: Response, next: NextFunction) {
+    try {
+      const p = updateNotificationPrefsSchema.parse(req.body);
+      const fields: Record<string, unknown> = {};
+      if (p.pauseAll !== undefined) fields.pause_all_notifications = p.pauseAll;
+      if (p.pushLikesComments !== undefined) fields.push_likes_comments = p.pushLikesComments;
+      if (p.pushMessagesCalls !== undefined) fields.push_messages_calls = p.pushMessagesCalls;
+      if (p.pushFollowersRequests !== undefined) fields.push_followers_requests = p.pushFollowersRequests;
+      if (p.pushLiveVideo !== undefined) fields.push_live_video = p.pushLiveVideo;
+      if (p.pushRecommendations !== undefined) fields.push_recommendations = p.pushRecommendations;
+      if (p.emailNotifications !== undefined) fields.email_notifications = p.emailNotifications;
+
+      const updated = await SettingsModel.updatePreferences(req.user!.sub, fields);
+      res.json({ success: true, notifications: formatPreferences(updated).notifications });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async updateLanguage(req: Request, res: Response, next: NextFunction) {
+    try {
+      const { appLanguage } = updateLanguageSchema.parse(req.body);
+      const updated = await SettingsModel.updatePreferences(req.user!.sub, { app_language: appLanguage });
+      res.json({ success: true, language: formatPreferences(updated).language });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async updateAccessibility(req: Request, res: Response, next: NextFunction) {
+    try {
+      const a = updateAccessibilitySchema.parse(req.body);
+      const fields: Record<string, unknown> = {};
+      if (a.increaseContrast !== undefined) fields.increase_contrast = a.increaseContrast;
+      if (a.reduceMotion !== undefined) fields.reduce_motion = a.reduceMotion;
+      if (a.autoplayVideos !== undefined) fields.autoplay_videos = a.autoplayVideos;
+      if (a.showCaptions !== undefined) fields.show_captions = a.showCaptions;
+      if (a.imageDescriptions !== undefined) fields.image_descriptions = a.imageDescriptions;
+
+      const updated = await SettingsModel.updatePreferences(req.user!.sub, fields);
+      res.json({ success: true, accessibility: formatPreferences(updated).accessibility });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async getVerificationStatus(req: Request, res: Response, next: NextFunction) {
+    try {
+      const user = await ProfileModel.findById(req.user!.sub);
+      if (!user) throw new HttpError(404, 'User not found', 'NOT_FOUND');
+      const latest = await SettingsModel.getLatestVerificationRequest(user.id);
+      res.json({
+        success: true,
+        isVerified: Boolean(user.is_verified),
+        checklist: {
+          profileCompleted: Boolean(user.name && user.bio && user.avatar),
+          securityEnabled: Boolean(user.two_factor_enabled && (user.email || user.phone)),
+        },
+        latestRequest: latest || null,
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async submitVerificationRequest(req: Request, res: Response, next: NextFunction) {
+    try {
+      const input = verificationRequestSchema.parse(req.body);
+      const existing = await SettingsModel.getLatestVerificationRequest(req.user!.sub);
+      if (existing && existing.status === 'pending') {
+        throw new HttpError(409, 'A verification request is already pending review', 'CONFLICT');
+      }
+      const request = await SettingsModel.createVerificationRequest(req.user!.sub, input);
+      res.status(201).json({ success: true, request });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async updateAccountType(req: Request, res: Response, next: NextFunction) {
+    try {
+      const { accountType } = accountTypeSchema.parse(req.body);
+      const updated = await ProfileModel.updateProfile(req.user!.sub, { account_type: accountType });
+      if (!updated) throw new HttpError(404, 'User not found', 'NOT_FOUND');
+      res.json({ success: true, accountType: updated.account_type });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async requestDataExport(req: Request, res: Response, next: NextFunction) {
+    try {
+      const { format } = dataExportSchema.parse(req.body || {});
+      const exportJob = await SettingsModel.createDataExport(req.user!.sub, format);
+      res.status(202).json({ success: true, export: exportJob });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async listDataExports(req: Request, res: Response, next: NextFunction) {
+    try {
+      const exportsList = await SettingsModel.listDataExports(req.user!.sub);
+      res.json({ success: true, exports: exportsList });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async deactivateAccount(req: Request, res: Response, next: NextFunction) {
+    try {
+      const updated = await ProfileModel.updateProfile(req.user!.sub, {
+        account_status: 'deactivated',
+        deactivated_at: new Date(),
+      });
+      if (!updated) throw new HttpError(404, 'User not found', 'NOT_FOUND');
+      await syncUserSummaryCache(toUserSummary(updated));
+      await AuthModel.revokeAllUserSessions(updated.id);
+      res.json({ success: true, status: 'deactivated' });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async requestAccountDeletion(req: Request, res: Response, next: NextFunction) {
+    try {
+      const { password, reason } = deleteAccountSchema.parse(req.body);
+      const user = await ProfileModel.findById(req.user!.sub);
+      if (!user) throw new HttpError(404, 'User not found', 'NOT_FOUND');
+
+      const valid = await bcrypt.compare(password, user.password_hash);
+      if (!valid) throw new HttpError(401, 'Password is incorrect', 'INVALID_CREDENTIALS');
+
+      const deletion = await SettingsModel.scheduleAccountDeletion(user.id, reason || '');
+      const updated = await ProfileModel.updateProfile(user.id, {
+        account_status: 'pending_deletion',
+        deactivated_at: new Date(),
+      });
+      await syncUserSummaryCache(toUserSummary(updated));
+      await AuthModel.revokeAllUserSessions(user.id);
+
+      res.status(202).json({
+        success: true,
+        status: 'scheduled',
+        scheduledFor: deletion.scheduled_for,
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
+};

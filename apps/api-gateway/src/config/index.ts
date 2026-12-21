@@ -1,0 +1,20 @@
+import dotenv from 'dotenv';
+import path from 'path';
+dotenv.config({ path: path.resolve(__dirname, '../../../../.env') });
+
+import { createLogger } from '@infliq/shared';
+
+export const logger = createLogger('api-gateway');
+export const PORT = Number(process.env.PORT || 3000);
+export const ALLOWED_ORIGINS = process.env.ALLOWED_ORIGINS ? process.env.ALLOWED_ORIGINS.split(',') : true;
+export const RATE_LIMIT_PER_MIN = Number(process.env.RATE_LIMIT_PER_MIN || 300);
+
+export const serviceTargets = {
+  auth: process.env.AUTH_SERVICE_URL || 'http://localhost:3001',
+  social: process.env.SOCIAL_SERVICE_URL || 'http://localhost:3002',
+  posts: process.env.POSTS_SERVICE_URL || 'http://localhost:3003',
+  feed: process.env.FEED_SERVICE_URL || 'http://localhost:3004',
+  engagement: process.env.ENGAGEMENT_SERVICE_URL || 'http://localhost:3005',
+  admin: process.env.ADMIN_SERVICE_URL || 'http://localhost:3006',
+  payments: process.env.PAYMENT_SERVICE_URL || 'http://localhost:3007',
+};
