@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { createProxyMiddleware } from 'http-proxy-middleware';
 import swaggerUi from 'swagger-ui-express';
 import { logger, serviceTargets } from '../config';
+import { authRateLimiter, writeRateLimiter } from '../middlewares';
 import { openApiSpec } from '../openapi';
 
 const mainRoutes = Router();
@@ -27,6 +28,17 @@ function mountProxy(prefix: string, target: string) {
     })
   );
 }
+
+// Strict per-route Redis rate limits before proxying
+mainRoutes.use('/api/auth/login', authRateLimiter);
+mainRoutes.use('/api/auth/register', authRateLimiter);
+mainRoutes.use('/api/auth/otp', authRateLimiter);
+mainRoutes.use('/api/auth/forgot-password', authRateLimiter);
+mainRoutes.use('/api/auth/reset-password', authRateLimiter);
+
+mainRoutes.use('/api/social/follow', writeRateLimiter);
+mainRoutes.use('/api/engagement', writeRateLimiter);
+mainRoutes.use('/api/posts', writeRateLimiter);
 
 // Phase 1 active routes
 mountProxy('/api/auth', serviceTargets.auth);

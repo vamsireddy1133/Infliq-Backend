@@ -1,4 +1,4 @@
-import { redis } from '../config';
+import { FANOUT_CHUNK_SIZE, redis } from '../config';
 
 export function timelineKey(userId: string): string {
   return `feed:home:${userId}`;
@@ -9,23 +9,29 @@ export const TimelineModel = {
     return redis.zrevrange(timelineKey(userId), offset, offset + limit - 1);
   },
 
+  // Chunked Redis pipelines (500 IDs/batch) so fan-out never spikes Redis latency
   async pushToTimelines(userIds: string[], postId: string, createdAt: number) {
-    const pipeline = redis.pipeline();
-    for (const uid of userIds) {
-      const key = timelineKey(uid);
-      pipeline.zadd(key, createdAt, postId);
-      pipeline.zremrangebyrank(key, 0, -501);
+    for (let i = 0; i < userIds.length; i += FANOUT_CHUNK_SIZE) {
+      const chunk = userIds.slice(i, i + FANOUT_CHUNK_SIZE);
+      const pipeline = redis.pipeline();
+      for (const uid of chunk) {
+        const key = timelineKey(uid);
+        pipeline.zadd(key, createdAt, postId);
+        pipeline.zremrangebyrank(key, 0, -501);
+      }
+      await pipeline.exec();
     }
-    await pipeline.exec();
   },
 
   async removeFromTimelines(userIds: string[], postId: string) {
-    if (userIds.length === 0) return;
-    const pipeline = redis.pipeline();
-    for (const uid of userIds) {
-      pipeline.zrem(timelineKey(uid), postId);
+    for (let i = 0; i < userIds.length; i += FANOUT_CHUNK_SIZE) {
+      const chunk = userIds.slice(i, i + FANOUT_CHUNK_SIZE);
+      const pipeline = redis.pipeline();
+      for (const uid of chunk) {
+        pipeline.zrem(timelineKey(uid), postId);
+      }
+      await pipeline.exec();
     }
-    await pipeline.exec();
   },
 
   warmTimeline(userId: string, posts: Array<Record<string, unknown>>) {

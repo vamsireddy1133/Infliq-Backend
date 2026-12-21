@@ -2,7 +2,12 @@ import type { Request, Response, NextFunction } from 'express';
 import { getUserSummaries } from '@infliq/shared';
 import { redis } from '../config';
 import { TimelineModel } from '../models/timeline';
-import { fetchCachedChannelPosts, fetchPostsBatch, rebuildHomeTimeline } from '../services/fanoutService';
+import {
+  fetchCachedChannelPosts,
+  fetchFollowedCelebrityPosts,
+  fetchPostsBatch,
+  rebuildHomeTimeline,
+} from '../services/fanoutService';
 
 async function hydrateFeedPosts(posts: Array<Record<string, unknown>>) {
   if (posts.length === 0) return [];
@@ -23,14 +28,23 @@ export const feedController = {
       const offset = Math.max(Number(req.query.offset || 0), 0);
 
       const cachedPostIds = await TimelineModel.getPostIds(userId, offset, limit);
-      const posts =
-        cachedPostIds.length > 0
-          ? await fetchPostsBatch(cachedPostIds)
-          : await rebuildHomeTimeline(userId, limit);
+      const [basePosts, celebrityPosts] = await Promise.all([
+        cachedPostIds.length > 0 ? fetchPostsBatch(cachedPostIds) : rebuildHomeTimeline(userId, limit),
+        offset === 0 ? fetchFollowedCelebrityPosts(userId, limit) : Promise.resolve([]),
+      ]);
+
+      // Merge normal fan-out timeline with pulled celebrity posts, deduplicate & sort newest-first
+      const mergedMap = new Map<string, Record<string, unknown>>();
+      for (const p of [...basePosts, ...celebrityPosts]) {
+        mergedMap.set(String(p.id), p);
+      }
+      const posts = Array.from(mergedMap.values())
+        .sort((a, b) => new Date(String(b.created_at)).getTime() - new Date(String(a.created_at)).getTime())
+        .slice(0, limit);
 
       res.json({
         success: true,
-        source: cachedPostIds.length > 0 ? 'redis_cache' : 'rebuilt',
+        source: cachedPostIds.length > 0 ? 'hybrid_redis_cache' : 'rebuilt',
         posts: await hydrateFeedPosts(posts),
       });
     } catch (err) {

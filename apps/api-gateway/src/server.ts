@@ -1,6 +1,6 @@
 import express from 'express';
 import { createHealthRouter } from '@infliq/shared';
-import { logger, PORT, serviceTargets } from './config';
+import { logger, PORT, redis, serviceTargets } from './config';
 import { corsMiddleware, rateLimitMiddleware, securityMiddleware } from './middlewares';
 import mainRoutes from './routes/mainRoutes';
 
@@ -10,7 +10,12 @@ app.use(securityMiddleware);
 app.use(corsMiddleware);
 app.use(rateLimitMiddleware);
 
-app.use(createHealthRouter('api-gateway'));
+app.use(
+  createHealthRouter('api-gateway', async () => {
+    await redis.ping();
+    return true;
+  })
+);
 app.use(mainRoutes);
 
 app.use((_req, res) => {
@@ -22,5 +27,9 @@ const server = app.listen(PORT, () => {
 });
 
 for (const sig of ['SIGTERM', 'SIGINT'] as const) {
-  process.once(sig, () => server.close(() => process.exit(0)));
+  process.once(sig, () => {
+    server.close(() => {
+      redis.quit().finally(() => process.exit(0));
+    });
+  });
 }

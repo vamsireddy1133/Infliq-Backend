@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { db } from '../config';
+import { adjustCachedMetric, getCachedBatchCounts } from '../services/metricsCacheService';
 
 export const createCommentSchema = z.object({
   body: z.string().min(1).max(1000),
@@ -20,21 +21,22 @@ export const batchMetricsSchema = z.object({
 });
 
 export const InteractionModel = {
-  like(postId: string, userId: string) {
-    return db('post_likes').insert({ post_id: postId, user_id: userId }).onConflict(['post_id', 'user_id']).ignore();
+  async like(postId: string, userId: string): Promise<number> {
+    const inserted = await db('post_likes')
+      .insert({ post_id: postId, user_id: userId })
+      .onConflict(['post_id', 'user_id'])
+      .ignore()
+      .returning('post_id');
+    return adjustCachedMetric(postId, 'likes_count', inserted.length > 0 ? 1 : 0);
   },
 
-  unlike(postId: string, userId: string) {
-    return db('post_likes').where({ post_id: postId, user_id: userId }).del();
+  async unlike(postId: string, userId: string): Promise<number> {
+    const deleted = await db('post_likes').where({ post_id: postId, user_id: userId }).del();
+    return adjustCachedMetric(postId, 'likes_count', deleted > 0 ? -1 : 0);
   },
 
   listLikers(postId: string, limit: number, offset: number) {
     return db('post_likes').where({ post_id: postId }).orderBy('created_at', 'desc').limit(limit).offset(offset);
-  },
-
-  async countLikes(postId: string): Promise<number> {
-    const [{ count }] = await db('post_likes').where({ post_id: postId }).count('* as count');
-    return Number(count || 0);
   },
 
   react(postId: string, userId: string, reaction: string) {
@@ -48,12 +50,18 @@ export const InteractionModel = {
     return db('post_reactions').where({ post_id: postId, user_id: userId }).del();
   },
 
-  save(postId: string, userId: string) {
-    return db('post_saves').insert({ post_id: postId, user_id: userId }).onConflict(['post_id', 'user_id']).ignore();
+  async save(postId: string, userId: string): Promise<number> {
+    const inserted = await db('post_saves')
+      .insert({ post_id: postId, user_id: userId })
+      .onConflict(['post_id', 'user_id'])
+      .ignore()
+      .returning('post_id');
+    return adjustCachedMetric(postId, 'saves_count', inserted.length > 0 ? 1 : 0);
   },
 
-  unsave(postId: string, userId: string) {
-    return db('post_saves').where({ post_id: postId, user_id: userId }).del();
+  async unsave(postId: string, userId: string): Promise<number> {
+    const deleted = await db('post_saves').where({ post_id: postId, user_id: userId }).del();
+    return adjustCachedMetric(postId, 'saves_count', deleted > 0 ? -1 : 0);
   },
 
   listSaved(userId: string, limit: number, offset: number) {
@@ -64,14 +72,15 @@ export const InteractionModel = {
     const [share] = await db('post_shares')
       .insert({ post_id: postId, user_id: userId, channel, recipient_ids: JSON.stringify(recipientIds) })
       .returning('*');
-    const [{ count }] = await db('post_shares').where({ post_id: postId }).count('* as count');
-    return { share, sharesCount: Number(count || 0) };
+    const sharesCount = await adjustCachedMetric(postId, 'shares_count', 1);
+    return { share, sharesCount };
   },
 
   async addComment(postId: string, authorId: string, body: string, parentId?: string) {
     const [comment] = await db('comments')
       .insert({ post_id: postId, author_id: authorId, parent_id: parentId || null, body })
       .returning('*');
+    await adjustCachedMetric(postId, 'comments_count', 1);
     return comment;
   },
 
@@ -86,10 +95,15 @@ export const InteractionModel = {
     return query.limit(params.limit).offset(params.offset);
   },
 
-  deleteComment(commentId: string, authorId: string) {
-    return db('comments')
-      .where({ id: commentId, author_id: authorId })
-      .update({ status: 'removed', updated_at: db.fn.now() });
+  async deleteComment(commentId: string, authorId: string) {
+    const [removed] = await db('comments')
+      .where({ id: commentId, author_id: authorId, status: 'active' })
+      .update({ status: 'removed', updated_at: db.fn.now() })
+      .returning(['id', 'post_id']);
+    if (removed) {
+      await adjustCachedMetric(String(removed.post_id), 'comments_count', -1);
+    }
+    return removed ? 1 : 0;
   },
 
   async likeComment(commentId: string, userId: string) {
@@ -116,26 +130,26 @@ export const InteractionModel = {
 
   async getBatchMetrics(postIds: string[], viewerId?: string) {
     if (postIds.length === 0) return {};
-    const [likes, comments, shares, viewerLikes, viewerSaves] = await Promise.all([
-      db('post_likes').whereIn('post_id', postIds).groupBy('post_id').select('post_id').count('* as count'),
-      db('comments').whereIn('post_id', postIds).andWhere({ status: 'active' }).groupBy('post_id').select('post_id').count('* as count'),
-      db('post_shares').whereIn('post_id', postIds).groupBy('post_id').select('post_id').count('* as count'),
+
+    // 1. Read cached counts via single Redis pipeline (Postgres fallback only on cache miss)
+    // 2. Read viewer's own isLiked / isSaved flags via 2 indexed primary-key lookups
+    const [countsMap, viewerLikes, viewerSaves] = await Promise.all([
+      getCachedBatchCounts(postIds),
       viewerId ? db('post_likes').whereIn('post_id', postIds).andWhere({ user_id: viewerId }).select('post_id') : Promise.resolve([]),
       viewerId ? db('post_saves').whereIn('post_id', postIds).andWhere({ user_id: viewerId }).select('post_id') : Promise.resolve([]),
     ]);
 
     const likedSet = new Set(viewerLikes.map((r: Record<string, unknown>) => String(r.post_id)));
     const savedSet = new Set(viewerSaves.map((r: Record<string, unknown>) => String(r.post_id)));
-    const likesMap = new Map(likes.map((r: Record<string, unknown>) => [String(r.post_id), Number(r.count || 0)]));
-    const commentsMap = new Map(comments.map((r: Record<string, unknown>) => [String(r.post_id), Number(r.count || 0)]));
-    const sharesMap = new Map(shares.map((r: Record<string, unknown>) => [String(r.post_id), Number(r.count || 0)]));
 
-    const metrics: Record<string, { likesCount: number; commentsCount: number; sharesCount: number; isLiked: boolean; isSaved: boolean }> = {};
+    const metrics: Record<
+      string,
+      { likesCount: number; commentsCount: number; sharesCount: number; savesCount: number; isLiked: boolean; isSaved: boolean }
+    > = {};
     for (const id of postIds) {
+      const c = countsMap.get(id) || { likesCount: 0, commentsCount: 0, sharesCount: 0, savesCount: 0 };
       metrics[id] = {
-        likesCount: likesMap.get(id) || 0,
-        commentsCount: commentsMap.get(id) || 0,
-        sharesCount: sharesMap.get(id) || 0,
+        ...c,
         isLiked: likedSet.has(id),
         isSaved: savedSet.has(id),
       };

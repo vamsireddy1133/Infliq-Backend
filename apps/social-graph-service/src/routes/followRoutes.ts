@@ -12,3 +12,5 @@ publicFollowRoutes.get('/stats/:userId', mainController.follow.getStats);
 export const internalFollowRoutes = Router();
 internalFollowRoutes.get('/following-ids/:userId', internalOnly, mainController.follow.getFollowingIdsInternal);
 internalFollowRoutes.get('/follower-ids/:userId', internalOnly, mainController.follow.getFollowerIdsInternal);
+internalFollowRoutes.get('/follower-count/:userId', internalOnly, mainController.follow.getFollowerCountInternal);
+internalFollowRoutes.get('/celebrity-following/:userId', internalOnly, mainController.follow.getCelebrityFollowingInternal);

@@ -5,8 +5,25 @@ import {
   type KafkaConsumerHandle,
   type UserSummary,
 } from '@infliq/shared';
-import { INTERNAL_TOKEN, logger, POSTS_SERVICE_URL, redis, SOCIAL_SERVICE_URL } from '../config';
+import {
+  CELEBRITY_FOLLOWER_THRESHOLD,
+  INTERNAL_TOKEN,
+  logger,
+  POSTS_SERVICE_URL,
+  redis,
+  SOCIAL_SERVICE_URL,
+} from '../config';
 import { TimelineModel } from '../models/timeline';
+
+async function fetchFollowerCount(authorId: string): Promise<number> {
+  const res = await fetch(`${SOCIAL_SERVICE_URL}/internal/social/follower-count/${authorId}`, {
+    headers: { 'x-internal-token': INTERNAL_TOKEN },
+    signal: AbortSignal.timeout(3000),
+  });
+  if (!res.ok) return 0;
+  const data = (await res.json()) as { count?: number };
+  return Number(data.count || 0);
+}
 
 async function fetchFollowerIds(authorId: string): Promise<string[]> {
   const res = await fetch(`${SOCIAL_SERVICE_URL}/internal/social/follower-ids/${authorId}`, {
@@ -21,8 +38,9 @@ async function fetchFollowerIds(authorId: string): Promise<string[]> {
 }
 
 /**
- * Durable Kafka consumer (`feed-service-group`) replacing fire-and-forget Redis Pub/Sub.
- * Multi-replica feed-service instances share partition load without duplicating fan-out work.
+ * Durable Kafka consumer (`feed-service-group`):
+ * - Hybrid fan-out: normal accounts (< CELEBRITY_FOLLOWER_THRESHOLD) fan out in 500-user Redis chunks;
+ *   celebrity accounts (>= threshold) skip follower fan-out on write and are merged on read.
  */
 export async function startFeedEventConsumer(): Promise<KafkaConsumerHandle> {
   return runKafkaConsumer({
@@ -38,6 +56,16 @@ export async function startFeedEventConsumer(): Promise<KafkaConsumerHandle> {
           authorId: string;
           createdAt: number;
         };
+        const followerCount = await fetchFollowerCount(authorId);
+        if (followerCount >= CELEBRITY_FOLLOWER_THRESHOLD) {
+          logger.info('Celebrity author detected; using pull-on-read instead of follower fan-out', {
+            authorId,
+            followerCount,
+            threshold: CELEBRITY_FOLLOWER_THRESHOLD,
+          });
+          await TimelineModel.pushToTimelines([authorId], postId, createdAt || Date.now());
+          return;
+        }
         const followerIds = await fetchFollowerIds(authorId);
         await TimelineModel.pushToTimelines([authorId, ...followerIds], postId, createdAt || Date.now());
         return;
@@ -45,6 +73,11 @@ export async function startFeedEventConsumer(): Promise<KafkaConsumerHandle> {
 
       if (envelope.eventType === 'post.deleted' || envelope.eventType === 'post.archived') {
         const { postId, authorId } = envelope.payload as { postId: string; authorId: string };
+        const followerCount = await fetchFollowerCount(authorId);
+        if (followerCount >= CELEBRITY_FOLLOWER_THRESHOLD) {
+          await TimelineModel.removeFromTimelines([authorId], postId);
+          return;
+        }
         const followerIds = await fetchFollowerIds(authorId);
         await TimelineModel.removeFromTimelines([authorId, ...followerIds], postId);
         return;
@@ -58,6 +91,52 @@ export async function startFeedEventConsumer(): Promise<KafkaConsumerHandle> {
       }
     },
   });
+}
+
+/**
+ * Pull-on-read for followed celebrity accounts (short 60s Redis cache per user).
+ */
+export async function fetchFollowedCelebrityPosts(
+  userId: string,
+  limit: number
+): Promise<Array<Record<string, unknown>>> {
+  const cacheKey = `feed:celeb-merge:${userId}:${limit}`;
+  try {
+    const cached = await redis.get(cacheKey);
+    if (cached) return JSON.parse(cached) as Array<Record<string, unknown>>;
+  } catch {
+    // Proceed to upstream fetch
+  }
+
+  try {
+    const celebRes = await fetch(
+      `${SOCIAL_SERVICE_URL}/internal/social/celebrity-following/${userId}?threshold=${CELEBRITY_FOLLOWER_THRESHOLD}`,
+      {
+        headers: { 'x-internal-token': INTERNAL_TOKEN },
+        signal: AbortSignal.timeout(3000),
+      }
+    );
+    if (!celebRes.ok) return [];
+    const { ids } = (await celebRes.json()) as { ids?: string[] };
+    if (!ids || ids.length === 0) {
+      await redis.set(cacheKey, '[]', 'EX', 60).catch(() => {});
+      return [];
+    }
+
+    const postsRes = await fetch(`${POSTS_SERVICE_URL}/internal/posts/by-authors`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-internal-token': INTERNAL_TOKEN },
+      body: JSON.stringify({ authorIds: ids, limit }),
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!postsRes.ok) return [];
+    const data = (await postsRes.json()) as { posts?: Array<Record<string, unknown>> };
+    const posts = data.posts || [];
+    await redis.set(cacheKey, JSON.stringify(posts), 'EX', 60).catch(() => {});
+    return posts;
+  } catch {
+    return [];
+  }
 }
 
 export async function fetchPostsBatch(postIds: string[]): Promise<Array<Record<string, unknown>>> {

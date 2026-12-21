@@ -69,6 +69,7 @@ services:
     environment:
       NODE_ENV: ${NODE_ENV:-development}
       PORT: 3000
+      REDIS_URL: redis://redis:6379
       JWT_SECRET: ${JWT_SECRET:-dev-change-me-in-production-32-chars}
       AUTH_SERVICE_URL: http://auth-user-service:3001
       SOCIAL_SERVICE_URL: http://social-graph-service:3002
@@ -78,13 +79,22 @@ services:
       ADMIN_SERVICE_URL: http://admin-service:3006
       PAYMENT_SERVICE_URL: http://payment-service:3007
     depends_on:
-      - auth-user-service
-      - social-graph-service
-      - post-media-service
-      - feed-service
-      - engagement-service
-      - admin-service
-      - payment-service
+      redis:
+        condition: service_healthy
+      auth-user-service:
+        condition: service_started
+      social-graph-service:
+        condition: service_started
+      post-media-service:
+        condition: service_started
+      feed-service:
+        condition: service_started
+      engagement-service:
+        condition: service_started
+      admin-service:
+        condition: service_started
+      payment-service:
+        condition: service_started
 
   auth-user-service:
     build:

@@ -88,4 +88,23 @@ export const followController = {
       next(err);
     }
   },
+
+  async getFollowerCountInternal(req: Request, res: Response, next: NextFunction) {
+    try {
+      const count = await FollowModel.getFollowerCount(req.params.userId);
+      res.json({ userId: req.params.userId, count });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async getCelebrityFollowingInternal(req: Request, res: Response, next: NextFunction) {
+    try {
+      const threshold = Math.max(Number(req.query.threshold || 10000), 1);
+      const ids = await FollowModel.getCelebrityFollowingIds(req.params.userId, threshold);
+      res.json({ ids });
+    } catch (err) {
+      next(err);
+    }
+  },
 };

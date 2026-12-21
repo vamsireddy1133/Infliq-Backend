@@ -30,8 +30,8 @@ export function createDb(databaseUrl: string, migrationsDir?: string): Knex {
       : cleanUrl,
     ...(schema ? { searchPath: [schema, 'public'] } : {}),
     pool: {
-      min: Number(process.env.DB_POOL_MIN || 2),
-      max: Number(process.env.DB_POOL_MAX || 10),
+      min: Number(process.env.DB_POOL_MIN || 1),
+      max: Number(process.env.DB_POOL_MAX || 5),
     },
     ...(migrationsDir
       ? {

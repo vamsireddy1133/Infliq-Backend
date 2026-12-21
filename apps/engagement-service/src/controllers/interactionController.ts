@@ -12,8 +12,7 @@ import {
 export const interactionController = {
   async likePost(req: Request, res: Response, next: NextFunction) {
     try {
-      await InteractionModel.like(req.params.postId, req.user!.sub);
-      const likesCount = await InteractionModel.countLikes(req.params.postId);
+      const likesCount = await InteractionModel.like(req.params.postId, req.user!.sub);
       res.json({ success: true, liked: true, likesCount });
     } catch (err) {
       next(err);
@@ -22,8 +21,7 @@ export const interactionController = {
 
   async unlikePost(req: Request, res: Response, next: NextFunction) {
     try {
-      await InteractionModel.unlike(req.params.postId, req.user!.sub);
-      const likesCount = await InteractionModel.countLikes(req.params.postId);
+      const likesCount = await InteractionModel.unlike(req.params.postId, req.user!.sub);
       res.json({ success: true, liked: false, likesCount });
     } catch (err) {
       next(err);

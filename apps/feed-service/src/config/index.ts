@@ -10,4 +10,7 @@ export const SOCIAL_SERVICE_URL = process.env.SOCIAL_SERVICE_URL || 'http://loca
 export const POSTS_SERVICE_URL = process.env.POSTS_SERVICE_URL || 'http://localhost:3003';
 export const INTERNAL_TOKEN = process.env.INTERNAL_SERVICE_TOKEN || 'dev-internal-token';
 
+export const CELEBRITY_FOLLOWER_THRESHOLD = Number(process.env.CELEBRITY_FOLLOWER_THRESHOLD || 10000);
+export const FANOUT_CHUNK_SIZE = Number(process.env.FANOUT_CHUNK_SIZE || 500);
+
 export const redis = createRedisClient();

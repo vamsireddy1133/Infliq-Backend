@@ -28,6 +28,22 @@ export const FollowModel = {
     return db('follows').where({ following_id: userId }).select('follower_id').limit(limit);
   },
 
+  async getFollowerCount(userId: string): Promise<number> {
+    const [{ count }] = await db('follows').where({ following_id: userId }).count('* as count');
+    return Number(count || 0);
+  },
+
+  async getCelebrityFollowingIds(userId: string, threshold: number): Promise<string[]> {
+    const rows = await db('follows as f1')
+      .join('follows as f2', 'f1.following_id', 'f2.following_id')
+      .where('f1.follower_id', userId)
+      .groupBy('f1.following_id')
+      .havingRaw('COUNT(f2.follower_id) >= ?', [threshold])
+      .select('f1.following_id')
+      .limit(200);
+    return rows.map((r: Record<string, unknown>) => String(r.following_id));
+  },
+
   async getStats(userId: string) {
     const [{ count: followersCount }] = await db('follows').where({ following_id: userId }).count('* as count');
     const [{ count: followingCount }] = await db('follows').where({ follower_id: userId }).count('* as count');
