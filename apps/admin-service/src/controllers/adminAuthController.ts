@@ -2,9 +2,35 @@ import bcrypt from 'bcryptjs';
 import type { Request, Response, NextFunction } from 'express';
 import { HttpError, signAccessToken } from '@infliq/shared';
 import { ADMIN_JWT_SECRET } from '../config';
-import { adminLoginSchema, AdminModel } from '../models/admin';
+import { adminBootstrapSchema, adminLoginSchema, AdminModel } from '../models/admin';
 
 export const adminAuthController = {
+  // Creates the initial super_admin ONLY when no admins exist in infliq_admin
+  async bootstrap(req: Request, res: Response, next: NextFunction) {
+    try {
+      const existingCount = await AdminModel.countAll();
+      if (existingCount > 0) {
+        throw new HttpError(403, 'Admin bootstrap already completed', 'FORBIDDEN');
+      }
+      const { email, name, password } = adminBootstrapSchema.parse(req.body);
+      const passwordHash = await bcrypt.hash(password, 12);
+      const admin = await AdminModel.create({
+        email: email.toLowerCase(),
+        name,
+        password_hash: passwordHash,
+        role: 'super_admin',
+      });
+      const accessToken = signAccessToken({ sub: admin.id, username: admin.email, role: 'admin' }, ADMIN_JWT_SECRET);
+      res.status(201).json({
+        success: true,
+        admin: { id: admin.id, email: admin.email, name: admin.name, role: admin.role },
+        accessToken,
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
+
   async login(req: Request, res: Response, next: NextFunction) {
     try {
       const { email, password } = adminLoginSchema.parse(req.body);

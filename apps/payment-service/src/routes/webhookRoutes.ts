@@ -2,7 +2,6 @@ import { Router } from 'express';
 import { mainController } from '../controllers/mainController';
 
 const router = Router();
-router.post('/razorpay', mainController.webhook.razorpay);
-router.post('/stripe', mainController.webhook.stripe);
+router.post('/easebuzz', mainController.webhook.easebuzz);
 
 export default router;

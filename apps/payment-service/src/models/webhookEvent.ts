@@ -2,7 +2,7 @@ import { db } from '../config';
 
 export const WebhookEventModel = {
   async recordAndApply(params: {
-    provider: 'razorpay' | 'stripe';
+    provider: 'easebuzz';
     eventId: string;
     eventType: string;
     providerOrderId: string | null;

@@ -8,6 +8,7 @@ import mainRoutes from './routes/mainRoutes';
 const app = express();
 app.use(helmet());
 app.use(rawBodyJsonParser);
+app.use(express.urlencoded({ extended: true })); // Easebuzz webhooks/callbacks post form-urlencoded
 
 app.use(
   createHealthRouter('payment-service', async () => {
@@ -20,7 +21,7 @@ app.use(mainRoutes);
 app.use(errorHandler);
 
 const server = app.listen(PORT, () => {
-  logger.info('payment-service listening', { port: PORT });
+  logger.info('payment-service listening (Easebuzz)', { port: PORT });
 });
 
 for (const sig of ['SIGTERM', 'SIGINT'] as const) {

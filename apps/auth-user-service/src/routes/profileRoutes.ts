@@ -9,6 +9,8 @@ publicProfileRoutes.get('/:id', mainController.profile.getPublicProfile);
 
 export const internalProfileRoutes = Router();
 internalProfileRoutes.post('/summaries', internalOnly, mainController.profile.batchSummaries);
+internalProfileRoutes.get('/verification-requests', internalOnly, mainController.profile.listVerificationRequestsInternal);
+internalProfileRoutes.patch('/verification-requests/:id', internalOnly, mainController.profile.reviewVerificationRequestInternal);
 internalProfileRoutes.get('/', internalOnly, mainController.profile.listUsersInternal);
 internalProfileRoutes.patch('/:id/status', internalOnly, mainController.profile.updateStatusInternal);
 internalProfileRoutes.patch('/:id/verification', internalOnly, mainController.profile.updateVerificationInternal);

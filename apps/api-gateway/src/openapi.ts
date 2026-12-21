@@ -62,29 +62,111 @@ export const openApiSpec = {
     '/api/users/me/deactivate': { post: { tags: ['Account Tools'], summary: 'Temporarily deactivate account', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Deactivated' } } } },
     '/api/users/me/delete-request': { post: { tags: ['Account Tools'], summary: 'Schedule permanent account deletion (30-day grace)', security: [{ bearerAuth: [] }], responses: { '202': { description: 'Scheduled' } } } },
 
-    // Other Phase 1 Services
+    // Social Graph Service (Service #2 — Mobile + Web Figma aligned)
     '/api/social/follow/{targetUserId}': {
-      post: { tags: ['Social'], summary: 'Follow user', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
-      delete: { tags: ['Social'], summary: 'Unfollow user', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
+      post: { tags: ['Social Graph'], summary: 'Follow user', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
+      delete: { tags: ['Social Graph'], summary: 'Unfollow user', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
     },
-    '/api/posts': {
-      post: { tags: ['Posts & Media'], summary: 'Create post', security: [{ bearerAuth: [] }], responses: { '201': { description: 'Created' } } },
-      get: { tags: ['Posts & Media'], summary: 'List recent posts (hydrated via Redis MGET)', responses: { '200': { description: 'OK' } } },
+    '/api/social/followers/{userId}': { get: { tags: ['Social Graph'], summary: 'List followers (Redis MGET hydrated)', responses: { '200': { description: 'OK' } } } },
+    '/api/social/following/{userId}': { get: { tags: ['Social Graph'], summary: 'Following List (Redis MGET hydrated)', responses: { '200': { description: 'OK' } } } },
+    '/api/social/stats/{userId}': { get: { tags: ['Social Graph'], summary: 'Follower & following counts', responses: { '200': { description: 'OK' } } } },
+    '/api/social/requests/{targetUserId}': { post: { tags: ['Social Graph'], summary: 'Send follow/friend request', security: [{ bearerAuth: [] }], responses: { '201': { description: 'Created' } } } },
+    '/api/social/requests/incoming': { get: { tags: ['Social Graph'], summary: 'List incoming follow/friend requests', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+    '/api/social/requests/outgoing': { get: { tags: ['Social Graph'], summary: 'List outgoing follow/friend requests', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+    '/api/social/requests/{requestId}/accept': { post: { tags: ['Social Graph'], summary: 'Accept follow/friend request', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+    '/api/social/requests/{requestId}/reject': { post: { tags: ['Social Graph'], summary: 'Reject follow/friend request', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+    '/api/social/privacy': {
+      get: { tags: ['Social Graph'], summary: 'Get Friends & Social privacy settings', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
+      patch: { tags: ['Social Graph'], summary: 'Update Friends & Social privacy settings', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
     },
+    '/api/social/communities': {
+      post: { tags: ['Communities'], summary: 'Create community/group', security: [{ bearerAuth: [] }], responses: { '201': { description: 'Created' } } },
+      get: { tags: ['Communities'], summary: 'List/discover communities', responses: { '200': { description: 'OK' } } },
+    },
+    '/api/social/communities/mine': { get: { tags: ['Communities'], summary: 'List joined communities', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+    '/api/social/communities/{id}/join': { post: { tags: ['Communities'], summary: 'Join community', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+    '/api/social/communities/{id}/leave': { delete: { tags: ['Communities'], summary: 'Leave community', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+    '/api/social/communities/{id}/members': { get: { tags: ['Communities'], summary: 'List community members (Redis MGET hydrated)', responses: { '200': { description: 'OK' } } } },
+    '/api/social/blocked': { get: { tags: ['Social Graph'], summary: 'List blocked accounts', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+    '/api/social/muted': { get: { tags: ['Social Graph'], summary: 'List muted accounts', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+
+    // Post & Media Service (Service #3 — Mobile + Web Figma aligned)
     '/api/media/presign': { post: { tags: ['Posts & Media'], summary: 'Get direct-to-S3 pre-signed upload URL', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
-    '/api/feed/home': { get: { tags: ['Feed'], summary: 'Get cached home timeline', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+    '/api/media/{mediaId}/complete': { post: { tags: ['Posts & Media'], summary: 'Notify upload complete & enqueue BullMQ worker', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Queued' } } } },
+    '/api/media/{mediaId}': { get: { tags: ['Posts & Media'], summary: 'Get media processing status & CloudFront URLs', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+    '/api/posts': {
+      post: { tags: ['Posts & Media'], summary: 'Create post (post | short | story | vision | ghost_note | verified_voice)', security: [{ bearerAuth: [] }], responses: { '201': { description: 'Created' } } },
+      get: { tags: ['Posts & Media'], summary: 'List posts with filters (type, feedChannel, communityId, authorId, category)', responses: { '200': { description: 'OK' } } },
+    },
+    '/api/posts/stories': { get: { tags: ['Posts & Media'], summary: 'List active 24h stories', responses: { '200': { description: 'OK' } } } },
+    '/api/posts/shorts': { get: { tags: ['Posts & Media'], summary: 'List short vertical videos', responses: { '200': { description: 'OK' } } } },
+    '/api/posts/vision': { get: { tags: ['Posts & Media'], summary: 'List Vision long-form videos', responses: { '200': { description: 'OK' } } } },
+    '/api/posts/ghost-notes': { get: { tags: ['Posts & Media'], summary: 'List Ghost Notes', responses: { '200': { description: 'OK' } } } },
+    '/api/posts/archived': { get: { tags: ['Posts & Media'], summary: 'List archived posts (Tools -> Saved & archived)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+    '/api/posts/{id}': {
+      get: { tags: ['Posts & Media'], summary: 'Get post detail with media, author & taggedUsers', responses: { '200': { description: 'OK' } } },
+      patch: { tags: ['Posts & Media'], summary: 'Edit post or toggle archive', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
+      delete: { tags: ['Posts & Media'], summary: 'Soft delete post', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
+    },
+    '/api/posts/{id}/view': { post: { tags: ['Posts & Media'], summary: 'Increment view count (Vision/Shorts/Posts)', responses: { '200': { description: 'OK' } } } },
+    // Feed Service (Service #5 — Mobile + Web Figma aligned)
+    '/api/feed/home': { get: { tags: ['Feed'], summary: 'Personalized Home feed (Redis timeline + MGET)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+    '/api/feed/verified': { get: { tags: ['Feed'], summary: 'Verified tab feed (Redis cached)', responses: { '200': { description: 'OK' } } } },
+    '/api/feed/global-pulse': { get: { tags: ['Feed'], summary: 'Global Pulse tab feed (Redis cached)', responses: { '200': { description: 'OK' } } } },
+    '/api/feed/ghost-notes': { get: { tags: ['Feed'], summary: 'Ghost Note tab feed', responses: { '200': { description: 'OK' } } } },
+    '/api/feed/explore': { get: { tags: ['Feed'], summary: 'Explore feed (?tab=all|verified|ghost_note&category=...)', responses: { '200': { description: 'OK' } } } },
+    '/api/feed/shorts': { get: { tags: ['Feed'], summary: 'Shorts vertical feed', responses: { '200': { description: 'OK' } } } },
+    '/api/feed/vision': { get: { tags: ['Feed'], summary: 'Vision long-form video feed (?category=...)', responses: { '200': { description: 'OK' } } } },
+
+    // Engagement Service (Service #6 — Mobile + Web Figma aligned)
     '/api/engagement/posts/{postId}/like': {
       post: { tags: ['Engagement'], summary: 'Like a post', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
       delete: { tags: ['Engagement'], summary: 'Unlike a post', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
     },
-    '/api/engagement/posts/{postId}/comments': {
-      post: { tags: ['Engagement'], summary: 'Add comment', security: [{ bearerAuth: [] }], responses: { '201': { description: 'Created' } } },
-      get: { tags: ['Engagement'], summary: 'List comments', responses: { '200': { description: 'OK' } } },
+    '/api/engagement/posts/{postId}/likes': { get: { tags: ['Engagement'], summary: 'List users who liked a post (MGET hydrated)', responses: { '200': { description: 'OK' } } } },
+    '/api/engagement/posts/{postId}/react': {
+      post: { tags: ['Engagement'], summary: 'React to a post (like|love|fire|laugh|clap|wow)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
+      delete: { tags: ['Engagement'], summary: 'Remove reaction', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
     },
-    '/api/admin/login': { post: { tags: ['Admin'], summary: 'Admin login (isolated)', responses: { '200': { description: 'OK' } } } },
+    '/api/engagement/posts/{postId}/save': {
+      post: { tags: ['Engagement'], summary: 'Save post', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
+      delete: { tags: ['Engagement'], summary: 'Unsave post', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
+    },
+    '/api/engagement/saved': { get: { tags: ['Engagement'], summary: 'List saved posts (Tools -> Saved & archived)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+    '/api/engagement/posts/{postId}/share': { post: { tags: ['Engagement'], summary: 'Record share/send (in_app|copy_link|whatsapp|external)', security: [{ bearerAuth: [] }], responses: { '201': { description: 'Created' } } } },
+    '/api/engagement/posts/{postId}/comments': {
+      post: { tags: ['Engagement'], summary: 'Add comment or reply (parentId)', security: [{ bearerAuth: [] }], responses: { '201': { description: 'Created' } } },
+      get: { tags: ['Engagement'], summary: 'List comments (?sort=top|newest&parentId=...)', responses: { '200': { description: 'OK' } } },
+    },
+    '/api/engagement/comments/{commentId}/like': {
+      post: { tags: ['Engagement'], summary: 'Like a comment', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
+      delete: { tags: ['Engagement'], summary: 'Unlike a comment', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
+    },
+    '/api/engagement/posts/metrics': { post: { tags: ['Engagement'], summary: 'Batch likes/comments/shares counts & viewer flags for feed cards', responses: { '200': { description: 'OK' } } } },
+    '/api/engagement/activity': { get: { tags: ['Engagement'], summary: 'User activity history (Tools -> Your activity)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+    '/api/engagement/reports': { post: { tags: ['Engagement'], summary: 'Report abusive post, comment, or user', security: [{ bearerAuth: [] }], responses: { '201': { description: 'Created' } } } },
+    // Admin Service (Service #7 — isolated /api/admin/* for Admin Panel dev)
+    '/api/admin/bootstrap': { post: { tags: ['Admin'], summary: 'Create initial super_admin (only when 0 admins exist)', responses: { '201': { description: 'Created' } } } },
+    '/api/admin/login': { post: { tags: ['Admin'], summary: 'Admin login (isolated ADMIN_JWT_SECRET)', responses: { '200': { description: 'OK' } } } },
+    '/api/admin/dashboard': { get: { tags: ['Admin'], summary: 'Admin dashboard summary (open reports, pending verifications, audit logs)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+    '/api/admin/users': { get: { tags: ['Admin'], summary: 'List users', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+    '/api/admin/users/{id}/status': { post: { tags: ['Admin'], summary: 'Update user status (active|suspended|banned)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+    '/api/admin/users/{id}/verification': { post: { tags: ['Admin'], summary: 'Toggle user verified badge', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+    '/api/admin/verification-requests': { get: { tags: ['Admin'], summary: 'List pending verification badge applications', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+    '/api/admin/verification-requests/{id}/review': { post: { tags: ['Admin'], summary: 'Approve or reject verification application', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+    '/api/admin/posts/{id}/remove': { post: { tags: ['Admin'], summary: 'Remove abusive post', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
     '/api/admin/reports': { get: { tags: ['Admin'], summary: 'Moderation queue', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
-    '/api/payments/orders': { post: { tags: ['Payments'], summary: 'Create idempotent payment order/intent', security: [{ bearerAuth: [] }], responses: { '201': { description: 'Created' } } } },
-    '/api/payments/webhooks/razorpay': { post: { tags: ['Payments'], summary: 'Razorpay webhook receiver', responses: { '200': { description: 'OK' } } } },
-    '/api/payments/webhooks/stripe': { post: { tags: ['Payments'], summary: 'Stripe webhook receiver', responses: { '200': { description: 'OK' } } } },
+    '/api/admin/reports/{id}': { post: { tags: ['Admin'], summary: 'Resolve or dismiss report', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+    '/api/admin/audit-logs': { get: { tags: ['Admin'], summary: 'Immutable admin audit logs', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+
+    // Payment Service (Service #8 — Easebuzz)
+    '/api/payments/orders': {
+      post: { tags: ['Payments'], summary: 'Initiate idempotent Easebuzz payment (returns accessKey & paymentUrl)', security: [{ bearerAuth: [] }], responses: { '201': { description: 'Created' } } },
+      get: { tags: ['Payments'], summary: 'List user payment history', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
+    },
+    '/api/payments/orders/{id}': { get: { tags: ['Payments'], summary: 'Get order details', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+    '/api/payments/orders/{id}/verify': { post: { tags: ['Payments'], summary: 'Verify Easebuzz checkout result', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Captured' } } } },
+    '/api/payments/orders/{id}/refund': { post: { tags: ['Payments'], summary: 'Refund captured order', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Refunded' } } } },
+    '/api/payments/webhooks/easebuzz': { post: { tags: ['Payments'], summary: 'Easebuzz SHA-512 reverse-hash verified webhook/callback', responses: { '200': { description: 'OK' } } } },
   },
 };

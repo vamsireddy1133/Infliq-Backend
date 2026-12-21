@@ -5,10 +5,18 @@ import { authenticate, internalOnly } from '../middlewares';
 export const publicPostRoutes = Router();
 publicPostRoutes.post('/', authenticate, mainController.post.create);
 publicPostRoutes.get('/', mainController.post.list);
+publicPostRoutes.get('/stories', mainController.post.listStories);
+publicPostRoutes.get('/shorts', mainController.post.listShorts);
+publicPostRoutes.get('/vision', mainController.post.listVision);
+publicPostRoutes.get('/ghost-notes', mainController.post.listGhostNotes);
+publicPostRoutes.get('/archived', authenticate, mainController.post.listArchived);
 publicPostRoutes.get('/:id', mainController.post.getById);
+publicPostRoutes.patch('/:id', authenticate, mainController.post.update);
+publicPostRoutes.post('/:id/view', mainController.post.recordView);
 publicPostRoutes.delete('/:id', authenticate, mainController.post.remove);
 
 export const internalPostRoutes = Router();
+internalPostRoutes.get('/query', internalOnly, mainController.post.queryInternal);
 internalPostRoutes.post('/batch', internalOnly, mainController.post.batchInternal);
 internalPostRoutes.post('/by-authors', internalOnly, mainController.post.byAuthorsInternal);
 internalPostRoutes.patch('/:id/remove', internalOnly, mainController.post.removeInternal);

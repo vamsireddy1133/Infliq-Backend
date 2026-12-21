@@ -218,12 +218,11 @@ services:
       JWT_SECRET: ${JWT_SECRET:-dev-change-me-in-production-32-chars}
       AUTH_SERVICE_URL: http://auth-user-service:3001
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-dev-internal-token}
-      PAYMENT_PROVIDER: ${PAYMENT_PROVIDER:-razorpay}
-      RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID:-}
-      RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET:-}
-      RAZORPAY_WEBHOOK_SECRET: ${RAZORPAY_WEBHOOK_SECRET:-}
-      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
-      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+      EASEBUZZ_KEY: ${EASEBUZZ_KEY:-}
+      EASEBUZZ_SALT: ${EASEBUZZ_SALT:-}
+      EASEBUZZ_ENV: ${EASEBUZZ_ENV:-test}
+      EASEBUZZ_SURL: ${EASEBUZZ_SURL:-https://api.infliq.com/api/payments/webhooks/easebuzz}
+      EASEBUZZ_FURL: ${EASEBUZZ_FURL:-https://api.infliq.com/api/payments/webhooks/easebuzz}
     depends_on:
       postgres:
         condition: service_healthy

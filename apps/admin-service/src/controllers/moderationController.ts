@@ -92,4 +92,57 @@ export const moderationController = {
       next(err);
     }
   },
+
+  async listVerificationRequests(req: Request, res: Response, next: NextFunction) {
+    try {
+      const status = String(req.query.status || 'pending');
+      const data = await internalFetch(
+        `${AUTH_SERVICE_URL}/internal/users/verification-requests?status=${encodeURIComponent(status)}`
+      );
+      res.json(data);
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async reviewVerificationRequest(req: Request, res: Response, next: NextFunction) {
+    try {
+      const { status, reviewNote } = z
+        .object({ status: z.enum(['approved', 'rejected']), reviewNote: z.string().max(500).optional() })
+        .parse(req.body);
+      const data = await internalFetch(`${AUTH_SERVICE_URL}/internal/users/verification-requests/${req.params.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status, reviewNote }),
+      });
+      await AuditLogModel.record(req.user!.sub, 'verification.reviewed', 'verification_request', req.params.id, {
+        status,
+        reviewNote,
+      });
+      res.json(data);
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async getDashboard(_req: Request, res: Response, next: NextFunction) {
+    try {
+      const [reportsRes, verificationsRes, recentLogs] = await Promise.all([
+        internalFetch(`${ENGAGEMENT_SERVICE_URL}/internal/reports?status=open`).catch(() => ({ reports: [] })),
+        internalFetch(`${AUTH_SERVICE_URL}/internal/users/verification-requests?status=pending`).catch(() => ({
+          requests: [],
+        })),
+        AuditLogModel.listRecent(10),
+      ]);
+      res.json({
+        success: true,
+        summary: {
+          openReportsCount: ((reportsRes as { reports?: unknown[] }).reports || []).length,
+          pendingVerificationsCount: ((verificationsRes as { requests?: unknown[] }).requests || []).length,
+        },
+        recentAuditLogs: recentLogs,
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
 };

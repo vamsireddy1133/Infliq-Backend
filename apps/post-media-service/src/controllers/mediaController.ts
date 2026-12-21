@@ -48,6 +48,16 @@ export const mediaController = {
     }
   },
 
+  async getStatus(req: Request, res: Response, next: NextFunction) {
+    try {
+      const asset = await MediaModel.findByIdAndOwner(req.params.mediaId, req.user!.sub);
+      if (!asset) throw new HttpError(404, 'Media asset not found', 'NOT_FOUND');
+      res.json({ success: true, media: asset });
+    } catch (err) {
+      next(err);
+    }
+  },
+
   async updateStatusInternal(req: Request, res: Response, next: NextFunction) {
     try {
       const data = mediaStatusSchema.parse(req.body);

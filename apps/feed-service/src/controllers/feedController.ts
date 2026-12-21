@@ -2,8 +2,19 @@ import type { Request, Response, NextFunction } from 'express';
 import { getUserSummaries } from '@infliq/shared';
 import { redis } from '../config';
 import { TimelineModel } from '../models/timeline';
-import { fetchPostsBatch, rebuildHomeTimeline } from '../services/fanoutService';
+import { fetchCachedChannelPosts, fetchPostsBatch, rebuildHomeTimeline } from '../services/fanoutService';
 
+async function hydrateFeedPosts(posts: Array<Record<string, unknown>>) {
+  if (posts.length === 0) return [];
+  const authorIds = posts.filter((p) => !p.is_anonymous).map((p) => String(p.author_id));
+  const summaries = await getUserSummaries(redis, authorIds);
+  return posts.map((p) => ({
+    ...p,
+    author: p.is_anonymous ? null : summaries.get(String(p.author_id)) || null,
+  }));
+}
+
+// Covers Mobile & Web Figma feeds: Home, Verified, Global Pulse, Ghost Notes, Explore, Shorts, Vision
 export const feedController = {
   async getHomeFeed(req: Request, res: Response, next: NextFunction) {
     try {
@@ -17,12 +28,114 @@ export const feedController = {
           ? await fetchPostsBatch(cachedPostIds)
           : await rebuildHomeTimeline(userId, limit);
 
-      const summaries = await getUserSummaries(redis, posts.map((p) => String(p.author_id)));
       res.json({
         success: true,
         source: cachedPostIds.length > 0 ? 'redis_cache' : 'rebuilt',
-        posts: posts.map((p) => ({ ...p, author: summaries.get(String(p.author_id)) || null })),
+        posts: await hydrateFeedPosts(posts),
       });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async getVerifiedFeed(req: Request, res: Response, next: NextFunction) {
+    try {
+      const limit = Math.min(Number(req.query.limit || 20), 50);
+      const offset = Math.max(Number(req.query.offset || 0), 0);
+      const { posts, cached } = await fetchCachedChannelPosts({
+        cacheKey: `feed:channel:verified:${offset}:${limit}`,
+        feedChannel: 'verified',
+        limit,
+        offset,
+      });
+      res.json({ success: true, source: cached ? 'redis_cache' : 'upstream', posts: await hydrateFeedPosts(posts) });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async getGlobalPulseFeed(req: Request, res: Response, next: NextFunction) {
+    try {
+      const limit = Math.min(Number(req.query.limit || 20), 50);
+      const offset = Math.max(Number(req.query.offset || 0), 0);
+      const { posts, cached } = await fetchCachedChannelPosts({
+        cacheKey: `feed:channel:global_pulse:${offset}:${limit}`,
+        feedChannel: 'global_pulse',
+        limit,
+        offset,
+      });
+      res.json({ success: true, source: cached ? 'redis_cache' : 'upstream', posts: await hydrateFeedPosts(posts) });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async getGhostNotesFeed(req: Request, res: Response, next: NextFunction) {
+    try {
+      const limit = Math.min(Number(req.query.limit || 20), 50);
+      const offset = Math.max(Number(req.query.offset || 0), 0);
+      const { posts, cached } = await fetchCachedChannelPosts({
+        cacheKey: `feed:channel:ghost_note:${offset}:${limit}`,
+        feedChannel: 'ghost_note',
+        limit,
+        offset,
+      });
+      res.json({ success: true, source: cached ? 'redis_cache' : 'upstream', posts: await hydrateFeedPosts(posts) });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async getExploreFeed(req: Request, res: Response, next: NextFunction) {
+    try {
+      const limit = Math.min(Number(req.query.limit || 24), 50);
+      const offset = Math.max(Number(req.query.offset || 0), 0);
+      const category = req.query.category ? String(req.query.category) : undefined;
+      const tab = req.query.tab ? String(req.query.tab) : undefined;
+      const feedChannel = tab === 'verified' ? 'verified' : tab === 'ghost_note' ? 'ghost_note' : undefined;
+
+      const { posts, cached } = await fetchCachedChannelPosts({
+        cacheKey: `feed:explore:${tab || 'all'}:${category || 'all'}:${offset}:${limit}`,
+        feedChannel,
+        category,
+        limit,
+        offset,
+      });
+      res.json({ success: true, source: cached ? 'redis_cache' : 'upstream', posts: await hydrateFeedPosts(posts) });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async getShortsFeed(req: Request, res: Response, next: NextFunction) {
+    try {
+      const limit = Math.min(Number(req.query.limit || 20), 50);
+      const offset = Math.max(Number(req.query.offset || 0), 0);
+      const { posts, cached } = await fetchCachedChannelPosts({
+        cacheKey: `feed:shorts:${offset}:${limit}`,
+        type: 'short',
+        limit,
+        offset,
+      });
+      res.json({ success: true, source: cached ? 'redis_cache' : 'upstream', shorts: await hydrateFeedPosts(posts) });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async getVisionFeed(req: Request, res: Response, next: NextFunction) {
+    try {
+      const limit = Math.min(Number(req.query.limit || 20), 50);
+      const offset = Math.max(Number(req.query.offset || 0), 0);
+      const category = req.query.category ? String(req.query.category) : undefined;
+      const { posts, cached } = await fetchCachedChannelPosts({
+        cacheKey: `feed:vision:${category || 'all'}:${offset}:${limit}`,
+        type: 'vision',
+        category,
+        limit,
+        offset,
+      });
+      res.json({ success: true, source: cached ? 'redis_cache' : 'upstream', videos: await hydrateFeedPosts(posts) });
     } catch (err) {
       next(err);
     }

@@ -1,4 +1,4 @@
-import { INTERNAL_TOKEN, logger, POSTS_SERVICE_URL, SOCIAL_SERVICE_URL, subscriber } from '../config';
+import { INTERNAL_TOKEN, logger, POSTS_SERVICE_URL, redis, SOCIAL_SERVICE_URL, subscriber } from '../config';
 import { TimelineModel } from '../models/timeline';
 
 export function startFanoutSubscriber(): void {
@@ -58,4 +58,40 @@ export async function rebuildHomeTimeline(userId: string, limit: number): Promis
   const posts = data.posts || [];
   TimelineModel.warmTimeline(userId, posts);
   return posts;
+}
+
+export async function fetchCachedChannelPosts(params: {
+  cacheKey: string;
+  type?: string;
+  feedChannel?: string;
+  category?: string;
+  limit: number;
+  offset: number;
+}): Promise<{ posts: Array<Record<string, unknown>>; cached: boolean }> {
+  try {
+    const cachedRaw = await redis.get(params.cacheKey);
+    if (cachedRaw) {
+      return { posts: JSON.parse(cachedRaw) as Array<Record<string, unknown>>, cached: true };
+    }
+  } catch {
+    // Proceed to upstream fetch
+  }
+
+  const qs = new URLSearchParams();
+  if (params.type) qs.set('type', params.type);
+  if (params.feedChannel) qs.set('feedChannel', params.feedChannel);
+  if (params.category) qs.set('category', params.category);
+  qs.set('limit', String(params.limit));
+  qs.set('offset', String(params.offset));
+
+  const res = await fetch(`${POSTS_SERVICE_URL}/internal/posts/query?${qs.toString()}`, {
+    headers: { 'x-internal-token': INTERNAL_TOKEN },
+    signal: AbortSignal.timeout(4000),
+  });
+  if (!res.ok) return { posts: [], cached: false };
+  const data = (await res.json()) as { posts: Array<Record<string, unknown>> };
+  const posts = data.posts || [];
+
+  await redis.set(params.cacheKey, JSON.stringify(posts), 'EX', 60).catch(() => {});
+  return { posts, cached: false };
 }

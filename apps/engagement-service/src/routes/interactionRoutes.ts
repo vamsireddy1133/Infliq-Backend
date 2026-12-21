@@ -1,13 +1,32 @@
 import { Router } from 'express';
+import { optionalAuth } from '@infliq/shared';
 import { mainController } from '../controllers/mainController';
 import { authenticate } from '../middlewares';
 
 const router = Router();
+
+// Likes & Reactions
 router.post('/posts/:postId/like', authenticate, mainController.interaction.likePost);
 router.delete('/posts/:postId/like', authenticate, mainController.interaction.unlikePost);
+router.get('/posts/:postId/likes', mainController.interaction.listLikers);
+router.post('/posts/:postId/react', authenticate, mainController.interaction.reactPost);
+router.delete('/posts/:postId/react', authenticate, mainController.interaction.unreactPost);
+
+// Saves & Shares ("Save & Report", "Share / Post", "Onclick-Send")
 router.post('/posts/:postId/save', authenticate, mainController.interaction.savePost);
 router.delete('/posts/:postId/save', authenticate, mainController.interaction.unsavePost);
+router.get('/saved', authenticate, mainController.interaction.listSaved);
+router.post('/posts/:postId/share', authenticate, mainController.interaction.sharePost);
+
+// Comments & Replies ("Comments", Vision "Sort by")
 router.post('/posts/:postId/comments', authenticate, mainController.interaction.addComment);
 router.get('/posts/:postId/comments', mainController.interaction.listComments);
+router.delete('/comments/:commentId', authenticate, mainController.interaction.deleteComment);
+router.post('/comments/:commentId/like', authenticate, mainController.interaction.likeComment);
+router.delete('/comments/:commentId/like', authenticate, mainController.interaction.unlikeComment);
+
+// Batch metrics & Tools -> "Your activity"
+router.post('/posts/metrics', optionalAuth(), mainController.interaction.batchMetrics);
+router.get('/activity', authenticate, mainController.interaction.myActivity);
 
 export default router;

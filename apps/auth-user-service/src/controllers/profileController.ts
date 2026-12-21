@@ -142,4 +142,34 @@ export const profileController = {
       next(err);
     }
   },
+
+  async listVerificationRequestsInternal(req: Request, res: Response, next: NextFunction) {
+    try {
+      const { SettingsModel } = await import('../models/settings');
+      const status = String(req.query.status || 'pending');
+      const requests = await SettingsModel.listVerificationRequests(status);
+      res.json({ success: true, requests });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async reviewVerificationRequestInternal(req: Request, res: Response, next: NextFunction) {
+    try {
+      const { SettingsModel } = await import('../models/settings');
+      const { status, reviewNote } = z
+        .object({ status: z.enum(['approved', 'rejected']), reviewNote: z.string().max(500).optional() })
+        .parse(req.body);
+      const updatedReq = await SettingsModel.reviewVerificationRequest(req.params.id, status, reviewNote || '');
+      if (!updatedReq) throw new HttpError(404, 'Verification request not found', 'NOT_FOUND');
+
+      if (status === 'approved') {
+        const user = await ProfileModel.updateProfile(updatedReq.user_id, { is_verified: true });
+        if (user) await syncUserSummaryCache(toUserSummary(user));
+      }
+      res.json({ success: true, request: updatedReq });
+    } catch (err) {
+      next(err);
+    }
+  },
 };

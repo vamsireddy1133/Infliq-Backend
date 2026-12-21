@@ -1,71 +1,42 @@
 import crypto from 'crypto';
 import type { Request, Response, NextFunction } from 'express';
+import { HttpError } from '@infliq/shared';
 import { WebhookEventModel } from '../models/webhookEvent';
-import { verifyRazorpaySignature, verifyStripeSignature } from '../services/signatureService';
+import { verifyEasebuzzReverseHash } from '../services/easebuzzService';
 
 export const webhookController = {
-  async razorpay(req: Request, res: Response, next: NextFunction) {
+  async easebuzz(req: Request, res: Response, next: NextFunction) {
     try {
-      const rawBody = (req as Request & { rawBody?: Buffer }).rawBody || Buffer.from('');
-      verifyRazorpaySignature(rawBody, String(req.headers['x-razorpay-signature'] || ''));
+      const body = (req.body || {}) as Record<string, unknown>;
+      if (!verifyEasebuzzReverseHash(body)) {
+        throw new HttpError(401, 'Invalid Easebuzz reverse hash', 'INVALID_SIGNATURE');
+      }
 
-      const eventId = String(req.headers['x-razorpay-event-id'] || crypto.randomUUID());
-      const eventType = String(req.body?.event || 'unknown');
-      const providerOrderId = req.body?.payload?.payment?.entity?.order_id || null;
-      const providerPaymentId = req.body?.payload?.payment?.entity?.id || null;
+      const txnid = body.txnid ? String(body.txnid) : null;
+      const easepayid = body.easepayid ? String(body.easepayid) : null;
+      const rawStatus = String(body.status || '').toLowerCase();
+      const eventId = `${txnid || crypto.randomUUID()}:${rawStatus || 'event'}`;
 
       const nextStatus =
-        eventType === 'payment.captured'
+        rawStatus === 'success'
           ? 'captured'
-          : eventType === 'payment.failed'
+          : rawStatus === 'failure' || rawStatus === 'usercancelled' || rawStatus === 'dropped'
             ? 'failed'
-            : eventType === 'refund.processed'
+            : rawStatus === 'refunded'
               ? 'refunded'
               : null;
 
       await WebhookEventModel.recordAndApply({
-        provider: 'razorpay',
+        provider: 'easebuzz',
         eventId,
-        eventType,
-        providerOrderId,
-        providerPaymentId,
+        eventType: `easebuzz.${rawStatus || 'unknown'}`,
+        providerOrderId: txnid,
+        providerPaymentId: easepayid,
         nextStatus,
-        payload: req.body || {},
+        payload: body,
       });
 
-      res.json({ received: true });
-    } catch (err) {
-      next(err);
-    }
-  },
-
-  async stripe(req: Request, res: Response, next: NextFunction) {
-    try {
-      verifyStripeSignature(String(req.headers['stripe-signature'] || ''));
-
-      const eventId = String(req.body?.id || crypto.randomUUID());
-      const eventType = String(req.body?.type || 'unknown');
-      const providerOrderId = req.body?.data?.object?.id || null;
-
-      const nextStatus =
-        eventType === 'payment_intent.succeeded'
-          ? 'captured'
-          : eventType === 'payment_intent.payment_failed'
-            ? 'failed'
-            : eventType === 'charge.refunded'
-              ? 'refunded'
-              : null;
-
-      await WebhookEventModel.recordAndApply({
-        provider: 'stripe',
-        eventId,
-        eventType,
-        providerOrderId,
-        nextStatus,
-        payload: req.body || {},
-      });
-
-      res.json({ received: true });
+      res.json({ received: true, txnid, status: nextStatus || rawStatus });
     } catch (err) {
       next(err);
     }

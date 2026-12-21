@@ -1,31 +1,81 @@
 import { z } from 'zod';
 import { db } from '../config';
 
+// Matches all 6 Figma post types (Web 3:53739 & 3:55799) + Mobile Final Post (4:21505) + Vision (133:14513)
 export const createPostSchema = z.object({
-  type: z.enum(['post', 'short', 'story']).default('post'),
+  type: z.enum(['post', 'short', 'story', 'vision', 'ghost_note', 'verified_voice']).default('post'),
+  feedChannel: z.enum(['general', 'verified', 'global_pulse', 'ghost_note']).default('general'),
+  title: z.string().max(200).default(''),
   caption: z.string().max(2200).default(''),
+  category: z.string().max(60).default(''),
   hashtags: z.array(z.string().max(60)).max(30).default([]),
   mediaIds: z.array(z.string().uuid()).max(10).default([]),
+  location: z.string().max(140).default(''),
+  taggedUserIds: z.array(z.string().uuid()).max(30).default([]),
+  audioTrack: z
+    .object({
+      id: z.string().max(80).optional(),
+      title: z.string().max(120),
+      artist: z.string().max(120).optional(),
+      url: z.string().url().optional(),
+    })
+    .nullable()
+    .optional(),
+  filterMetadata: z.record(z.unknown()).nullable().optional(),
+  communityId: z.string().uuid().nullable().optional(),
+  isAnonymous: z.boolean().default(false),
+  durationSeconds: z.number().int().positive().max(14400).nullable().optional(),
   visibility: z.enum(['public', 'followers', 'private']).default('public'),
 });
 
+export const updatePostSchema = z.object({
+  title: z.string().max(200).optional(),
+  caption: z.string().max(2200).optional(),
+  category: z.string().max(60).optional(),
+  hashtags: z.array(z.string().max(60)).max(30).optional(),
+  location: z.string().max(140).optional(),
+  visibility: z.enum(['public', 'followers', 'private']).optional(),
+  isArchived: z.boolean().optional(),
+});
+
 export const PostModel = {
-  async create(data: {
-    author_id: string;
-    type: string;
-    caption: string;
-    hashtags: string;
-    media_ids: string;
-    visibility: string;
-  }) {
+  async create(data: Record<string, unknown>) {
     const [post] = await db('posts').insert(data).returning('*');
     return post;
   },
 
-  listPublic(limit: number, offset: number) {
-    return db('posts')
-      .where({ status: 'published', visibility: 'public' })
+  listFiltered(params: {
+    type?: string;
+    feedChannel?: string;
+    communityId?: string;
+    authorId?: string;
+    category?: string;
+    activeStoriesOnly?: boolean;
+    limit: number;
+    offset: number;
+  }) {
+    const query = db('posts')
+      .where({ status: 'published', visibility: 'public', is_archived: false })
       .orderBy('created_at', 'desc')
+      .limit(params.limit)
+      .offset(params.offset);
+
+    if (params.type) query.andWhere({ type: params.type });
+    if (params.feedChannel) query.andWhere({ feed_channel: params.feedChannel });
+    if (params.communityId) query.andWhere({ community_id: params.communityId });
+    if (params.authorId) query.andWhere({ author_id: params.authorId });
+    if (params.category) query.andWhere({ category: params.category });
+    if (params.activeStoriesOnly) {
+      query.andWhere((qb) => qb.whereNull('expires_at').orWhere('expires_at', '>', new Date()));
+    }
+    return query;
+  },
+
+  listArchivedByAuthor(authorId: string, limit: number, offset: number) {
+    return db('posts')
+      .where({ author_id: authorId, is_archived: true })
+      .andWhereNot({ status: 'removed' })
+      .orderBy('updated_at', 'desc')
       .limit(limit)
       .offset(offset);
   },
@@ -35,15 +85,28 @@ export const PostModel = {
   },
 
   findPublishedByIds(postIds: string[]) {
-    return db('posts').whereIn('id', postIds).andWhere({ status: 'published' });
+    return db('posts').whereIn('id', postIds).andWhere({ status: 'published', is_archived: false });
   },
 
   findPublishedByAuthors(authorIds: string[], limit: number) {
     return db('posts')
       .whereIn('author_id', authorIds)
-      .andWhere({ status: 'published' })
+      .andWhere({ status: 'published', is_archived: false })
       .orderBy('created_at', 'desc')
       .limit(limit);
+  },
+
+  async updateByAuthor(id: string, authorId: string, fields: Record<string, unknown>) {
+    const [updated] = await db('posts')
+      .where({ id, author_id: authorId })
+      .andWhereNot({ status: 'removed' })
+      .update({ ...fields, updated_at: db.fn.now() })
+      .returning('*');
+    return updated;
+  },
+
+  incrementViews(id: string) {
+    return db('posts').where({ id, status: 'published' }).increment('views_count', 1);
   },
 
   softDeleteByAuthor(id: string, authorId: string) {

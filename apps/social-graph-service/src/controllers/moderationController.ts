@@ -1,5 +1,6 @@
 import type { Request, Response, NextFunction } from 'express';
-import { HttpError } from '@infliq/shared';
+import { getUserSummaries, HttpError } from '@infliq/shared';
+import { redis } from '../config';
 import { ModerationModel } from '../models/moderation';
 
 export const moderationController = {
@@ -24,6 +25,17 @@ export const moderationController = {
     }
   },
 
+  async listBlocked(req: Request, res: Response, next: NextFunction) {
+    try {
+      const rows = await ModerationModel.listBlocked(req.user!.sub);
+      const ids = rows.map((r) => String(r.blocked_id));
+      const summaries = await getUserSummaries(redis, ids);
+      res.json({ success: true, blocked: ids.map((id) => summaries.get(id) || { id }) });
+    } catch (err) {
+      next(err);
+    }
+  },
+
   async mute(req: Request, res: Response, next: NextFunction) {
     try {
       await ModerationModel.mute(req.user!.sub, req.params.targetUserId);
@@ -37,6 +49,17 @@ export const moderationController = {
     try {
       await ModerationModel.unmute(req.user!.sub, req.params.targetUserId);
       res.json({ success: true, muted: false });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async listMuted(req: Request, res: Response, next: NextFunction) {
+    try {
+      const rows = await ModerationModel.listMuted(req.user!.sub);
+      const ids = rows.map((r) => String(r.muted_id));
+      const summaries = await getUserSummaries(redis, ids);
+      res.json({ success: true, muted: ids.map((id) => summaries.get(id) || { id }) });
     } catch (err) {
       next(err);
     }

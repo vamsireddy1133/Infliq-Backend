@@ -3,28 +3,55 @@ import { z } from 'zod';
 import { getUserSummaries, HttpError } from '@infliq/shared';
 import { redis } from '../config';
 import { MediaModel } from '../models/media';
-import { createPostSchema, PostModel } from '../models/post';
+import { createPostSchema, PostModel, updatePostSchema } from '../models/post';
+
+async function hydratePosts(posts: Array<Record<string, unknown>>) {
+  if (posts.length === 0) return [];
+  const authorIds = posts.filter((p) => !p.is_anonymous).map((p) => String(p.author_id));
+  const summaries = await getUserSummaries(redis, authorIds);
+  return posts.map((p) => ({
+    ...p,
+    author: p.is_anonymous ? null : summaries.get(String(p.author_id)) || null,
+  }));
+}
 
 export const postController = {
   async create(req: Request, res: Response, next: NextFunction) {
     try {
       const input = createPostSchema.parse(req.body);
       const authorId = req.user!.sub;
+      const isStory = input.type === 'story';
+      const isGhost = input.type === 'ghost_note';
+      const expiresAt = isStory ? new Date(Date.now() + 24 * 60 * 60 * 1000) : null;
+
       const post = await PostModel.create({
         author_id: authorId,
         type: input.type,
+        feed_channel: isGhost ? 'ghost_note' : input.feedChannel,
+        title: input.title,
         caption: input.caption,
+        category: input.category,
         hashtags: JSON.stringify(input.hashtags),
         media_ids: JSON.stringify(input.mediaIds),
+        location: input.location,
+        tagged_user_ids: JSON.stringify(input.taggedUserIds),
+        audio_track: input.audioTrack ? JSON.stringify(input.audioTrack) : null,
+        filter_metadata: input.filterMetadata ? JSON.stringify(input.filterMetadata) : null,
+        community_id: input.communityId || null,
+        is_anonymous: isGhost ? input.isAnonymous : false,
+        expires_at: expiresAt,
+        duration_seconds: input.durationSeconds ?? null,
         visibility: input.visibility,
       });
 
-      await redis
-        .publish('events:post.created', JSON.stringify({ postId: post.id, authorId, createdAt: Date.now() }))
-        .catch(() => {});
+      if (!isStory) {
+        await redis
+          .publish('events:post.created', JSON.stringify({ postId: post.id, authorId, createdAt: Date.now() }))
+          .catch(() => {});
+      }
 
-      const summaries = await getUserSummaries(redis, [authorId]);
-      res.status(201).json({ success: true, post: { ...post, author: summaries.get(authorId) || null } });
+      const [hydrated] = await hydratePosts([post]);
+      res.status(201).json({ success: true, post: hydrated });
     } catch (err) {
       next(err);
     }
@@ -34,12 +61,71 @@ export const postController = {
     try {
       const limit = Math.min(Number(req.query.limit || 20), 50);
       const offset = Math.max(Number(req.query.offset || 0), 0);
-      const posts = await PostModel.listPublic(limit, offset);
-      const summaries = await getUserSummaries(redis, posts.map((p) => String(p.author_id)));
-      res.json({
-        success: true,
-        posts: posts.map((p) => ({ ...p, author: summaries.get(String(p.author_id)) || null })),
+      const posts = await PostModel.listFiltered({
+        type: req.query.type ? String(req.query.type) : undefined,
+        feedChannel: req.query.feedChannel ? String(req.query.feedChannel) : undefined,
+        communityId: req.query.communityId ? String(req.query.communityId) : undefined,
+        authorId: req.query.authorId ? String(req.query.authorId) : undefined,
+        category: req.query.category ? String(req.query.category) : undefined,
+        limit,
+        offset,
       });
+      res.json({ success: true, posts: await hydratePosts(posts) });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async listStories(req: Request, res: Response, next: NextFunction) {
+    try {
+      const limit = Math.min(Number(req.query.limit || 30), 100);
+      const posts = await PostModel.listFiltered({ type: 'story', activeStoriesOnly: true, limit, offset: 0 });
+      res.json({ success: true, stories: await hydratePosts(posts) });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async listShorts(req: Request, res: Response, next: NextFunction) {
+    try {
+      const limit = Math.min(Number(req.query.limit || 20), 50);
+      const offset = Math.max(Number(req.query.offset || 0), 0);
+      const posts = await PostModel.listFiltered({ type: 'short', limit, offset });
+      res.json({ success: true, shorts: await hydratePosts(posts) });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async listVision(req: Request, res: Response, next: NextFunction) {
+    try {
+      const limit = Math.min(Number(req.query.limit || 20), 50);
+      const offset = Math.max(Number(req.query.offset || 0), 0);
+      const category = req.query.category ? String(req.query.category) : undefined;
+      const posts = await PostModel.listFiltered({ type: 'vision', category, limit, offset });
+      res.json({ success: true, videos: await hydratePosts(posts) });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async listGhostNotes(req: Request, res: Response, next: NextFunction) {
+    try {
+      const limit = Math.min(Number(req.query.limit || 20), 50);
+      const offset = Math.max(Number(req.query.offset || 0), 0);
+      const posts = await PostModel.listFiltered({ type: 'ghost_note', limit, offset });
+      res.json({ success: true, ghostNotes: await hydratePosts(posts) });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async listArchived(req: Request, res: Response, next: NextFunction) {
+    try {
+      const limit = Math.min(Number(req.query.limit || 20), 50);
+      const offset = Math.max(Number(req.query.offset || 0), 0);
+      const posts = await PostModel.listArchivedByAuthor(req.user!.sub, limit, offset);
+      res.json({ success: true, posts: await hydratePosts(posts) });
     } catch (err) {
       next(err);
     }
@@ -51,12 +137,52 @@ export const postController = {
       if (!post) throw new HttpError(404, 'Post not found', 'NOT_FOUND');
 
       const mediaIds: string[] = Array.isArray(post.media_ids) ? post.media_ids : [];
+      const taggedIds: string[] = Array.isArray(post.tagged_user_ids) ? post.tagged_user_ids : [];
       const media = mediaIds.length > 0 ? await MediaModel.findByIds(mediaIds) : [];
-      const summaries = await getUserSummaries(redis, [String(post.author_id)]);
+      const userIdsToFetch = [
+        ...(post.is_anonymous ? [] : [String(post.author_id)]),
+        ...taggedIds,
+      ];
+      const summaries = await getUserSummaries(redis, userIdsToFetch);
+
       res.json({
         success: true,
-        post: { ...post, author: summaries.get(String(post.author_id)) || null, media },
+        post: {
+          ...post,
+          author: post.is_anonymous ? null : summaries.get(String(post.author_id)) || null,
+          taggedUsers: taggedIds.map((id) => summaries.get(id)).filter(Boolean),
+          media,
+        },
       });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async update(req: Request, res: Response, next: NextFunction) {
+    try {
+      const patch = updatePostSchema.parse(req.body);
+      const fields: Record<string, unknown> = {};
+      if (patch.title !== undefined) fields.title = patch.title;
+      if (patch.caption !== undefined) fields.caption = patch.caption;
+      if (patch.category !== undefined) fields.category = patch.category;
+      if (patch.hashtags !== undefined) fields.hashtags = JSON.stringify(patch.hashtags);
+      if (patch.location !== undefined) fields.location = patch.location;
+      if (patch.visibility !== undefined) fields.visibility = patch.visibility;
+      if (patch.isArchived !== undefined) fields.is_archived = patch.isArchived;
+
+      const updated = await PostModel.updateByAuthor(req.params.id, req.user!.sub, fields);
+      if (!updated) throw new HttpError(404, 'Post not found', 'NOT_FOUND');
+      res.json({ success: true, post: updated });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async recordView(req: Request, res: Response, next: NextFunction) {
+    try {
+      await PostModel.incrementViews(req.params.id);
+      res.json({ success: true });
     } catch (err) {
       next(err);
     }
@@ -106,6 +232,23 @@ export const postController = {
     try {
       await PostModel.softDeleteById(req.params.id);
       res.json({ success: true });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async queryInternal(req: Request, res: Response, next: NextFunction) {
+    try {
+      const limit = Math.min(Number(req.query.limit || 20), 50);
+      const offset = Math.max(Number(req.query.offset || 0), 0);
+      const posts = await PostModel.listFiltered({
+        type: req.query.type ? String(req.query.type) : undefined,
+        feedChannel: req.query.feedChannel ? String(req.query.feedChannel) : undefined,
+        category: req.query.category ? String(req.query.category) : undefined,
+        limit,
+        offset,
+      });
+      res.json({ posts });
     } catch (err) {
       next(err);
     }

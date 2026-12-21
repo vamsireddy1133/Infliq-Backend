@@ -90,6 +90,18 @@ export const SettingsModel = {
     return db('verification_requests').where({ user_id: userId }).orderBy('created_at', 'desc').first();
   },
 
+  listVerificationRequests(status = 'pending', limit = 100) {
+    return db('verification_requests').where({ status }).orderBy('created_at', 'asc').limit(limit);
+  },
+
+  async reviewVerificationRequest(id: string, status: 'approved' | 'rejected', reviewNote: string) {
+    const [updated] = await db('verification_requests')
+      .where({ id })
+      .update({ status, review_note: reviewNote, updated_at: db.fn.now() })
+      .returning('*');
+    return updated;
+  },
+
   async createDataExport(userId: string, format: string) {
     const [row] = await db('data_export_requests')
       .insert({ user_id: userId, format, status: 'queued' })

@@ -11,8 +11,12 @@ export const DATABASE_URL =
   process.env.PAYMENTS_DATABASE_URL ||
   'postgresql://postgres:postgres@localhost:5432/infliq_payments';
 
-export const DEFAULT_PROVIDER = process.env.PAYMENT_PROVIDER === 'stripe' ? 'stripe' : 'razorpay';
-export const RAZORPAY_WEBHOOK_SECRET = process.env.RAZORPAY_WEBHOOK_SECRET || '';
-export const STRIPE_WEBHOOK_SECRET = process.env.STRIPE_WEBHOOK_SECRET || '';
+export const EASEBUZZ_KEY = process.env.EASEBUZZ_KEY || '';
+export const EASEBUZZ_SALT = process.env.EASEBUZZ_SALT || '';
+export const EASEBUZZ_ENV = process.env.EASEBUZZ_ENV === 'prod' ? 'prod' : 'test';
+export const EASEBUZZ_BASE_URL =
+  EASEBUZZ_ENV === 'prod' ? 'https://pay.easebuzz.in' : 'https://testpay.easebuzz.in';
+export const EASEBUZZ_SURL = process.env.EASEBUZZ_SURL || 'https://api.infliq.com/api/payments/webhooks/easebuzz';
+export const EASEBUZZ_FURL = process.env.EASEBUZZ_FURL || 'https://api.infliq.com/api/payments/webhooks/easebuzz';
 
 export const db = createDb(DATABASE_URL, path.resolve(__dirname, '../../migrations'));

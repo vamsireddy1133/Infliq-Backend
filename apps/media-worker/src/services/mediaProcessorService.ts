@@ -1,6 +1,7 @@
 import { HeadObjectCommand } from '@aws-sdk/client-s3';
 import type { MediaJobPayload } from '@infliq/shared';
 import { CDN_BASE_URL, INTERNAL_TOKEN, logger, POSTS_SERVICE_URL, s3, S3_BUCKET } from '../config';
+import { isFfmpegAvailable, transcodeVideoToHlsAndThumb } from './ffmpegService';
 
 export async function notifyMediaStatus(
   mediaId: string,
@@ -18,15 +19,37 @@ export async function notifyMediaStatus(
 export async function processMediaJob(data: MediaJobPayload) {
   logger.info('Processing media job', { mediaId: data.mediaId, kind: data.kind, s3Key: data.s3Key });
 
-  if (process.env.AWS_ACCESS_KEY_ID) {
+  const hasAwsCreds = Boolean(process.env.AWS_ACCESS_KEY_ID && process.env.AWS_SECRET_ACCESS_KEY);
+  if (hasAwsCreds) {
     await s3.send(new HeadObjectCommand({ Bucket: S3_BUCKET, Key: data.s3Key }));
   }
 
   const cdnUrl = `${CDN_BASE_URL}/${data.s3Key}`;
-  const thumbnailUrl = data.kind === 'video' ? `${CDN_BASE_URL}/processed/${data.mediaId}/thumb.jpg` : cdnUrl;
-  const hlsUrl = data.kind === 'video' ? `${CDN_BASE_URL}/processed/${data.mediaId}/master.m3u8` : undefined;
+  let thumbnailUrl = cdnUrl;
+  let hlsUrl: string | undefined;
 
-  await notifyMediaStatus(data.mediaId, { status: 'ready', cdnUrl, thumbnailUrl, ...(hlsUrl ? { hlsUrl } : {}) });
-  logger.info('Media job complete', { mediaId: data.mediaId, cdnUrl });
+  if (data.kind === 'video') {
+    if (hasAwsCreds && (await isFfmpegAvailable())) {
+      const { thumbnailKey, hlsKey } = await transcodeVideoToHlsAndThumb({
+        mediaId: data.mediaId,
+        s3Key: data.s3Key,
+      });
+      thumbnailUrl = `${CDN_BASE_URL}/${thumbnailKey}`;
+      hlsUrl = `${CDN_BASE_URL}/${hlsKey}`;
+    } else {
+      // Dev fallback when AWS/FFmpeg is not configured on local machine
+      thumbnailUrl = `${CDN_BASE_URL}/processed/${data.mediaId}/thumb.jpg`;
+      hlsUrl = `${CDN_BASE_URL}/processed/${data.mediaId}/master.m3u8`;
+    }
+  }
+
+  await notifyMediaStatus(data.mediaId, {
+    status: 'ready',
+    cdnUrl,
+    thumbnailUrl,
+    ...(hlsUrl ? { hlsUrl } : {}),
+  });
+
+  logger.info('Media job complete', { mediaId: data.mediaId, cdnUrl, hlsUrl });
   return { mediaId: data.mediaId, cdnUrl, thumbnailUrl, hlsUrl };
 }
