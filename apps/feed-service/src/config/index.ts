@@ -11,4 +11,3 @@ export const POSTS_SERVICE_URL = process.env.POSTS_SERVICE_URL || 'http://localh
 export const INTERNAL_TOKEN = process.env.INTERNAL_SERVICE_TOKEN || 'dev-internal-token';
 
 export const redis = createRedisClient();
-export const subscriber = createRedisClient();

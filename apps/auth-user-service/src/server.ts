@@ -1,7 +1,7 @@
 import express from 'express';
 import helmet from 'helmet';
 import { createHealthRouter } from '@infliq/shared';
-import { db, logger, PORT, redis } from './config';
+import { db, kafkaProducer, logger, PORT, redis } from './config';
 import { errorHandler } from './middlewares';
 import mainRoutes from './routes/mainRoutes';
 
@@ -27,7 +27,7 @@ const server = app.listen(PORT, () => {
 for (const sig of ['SIGTERM', 'SIGINT'] as const) {
   process.once(sig, () => {
     server.close(() => {
-      Promise.allSettled([db.destroy(), redis.quit()]).finally(() => process.exit(0));
+      Promise.allSettled([kafkaProducer.disconnect(), db.destroy(), redis.quit()]).finally(() => process.exit(0));
     });
   });
 }

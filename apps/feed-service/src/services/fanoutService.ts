@@ -1,28 +1,62 @@
-import { INTERNAL_TOKEN, logger, POSTS_SERVICE_URL, redis, SOCIAL_SERVICE_URL, subscriber } from '../config';
+import {
+  KAFKA_TOPICS,
+  runKafkaConsumer,
+  setUserSummary,
+  type KafkaConsumerHandle,
+  type UserSummary,
+} from '@infliq/shared';
+import { INTERNAL_TOKEN, logger, POSTS_SERVICE_URL, redis, SOCIAL_SERVICE_URL } from '../config';
 import { TimelineModel } from '../models/timeline';
 
-export function startFanoutSubscriber(): void {
-  subscriber.subscribe('events:post.created').catch((err) =>
-    logger.warn('Failed to subscribe to post.created', { error: err.message })
-  );
+async function fetchFollowerIds(authorId: string): Promise<string[]> {
+  const res = await fetch(`${SOCIAL_SERVICE_URL}/internal/social/follower-ids/${authorId}`, {
+    headers: { 'x-internal-token': INTERNAL_TOKEN },
+    signal: AbortSignal.timeout(3000),
+  });
+  if (!res.ok) {
+    throw new Error(`Failed to fetch follower IDs for ${authorId} (${res.status})`);
+  }
+  const { ids } = (await res.json()) as { ids: string[] };
+  return ids || [];
+}
 
-  subscriber.on('message', async (_channel, message) => {
-    try {
-      const { postId, authorId, createdAt } = JSON.parse(message) as {
-        postId: string;
-        authorId: string;
-        createdAt: number;
-      };
-      const res = await fetch(`${SOCIAL_SERVICE_URL}/internal/social/follower-ids/${authorId}`, {
-        headers: { 'x-internal-token': INTERNAL_TOKEN },
-        signal: AbortSignal.timeout(3000),
-      });
-      if (!res.ok) return;
-      const { ids } = (await res.json()) as { ids: string[] };
-      await TimelineModel.pushToTimelines([authorId, ...(ids || [])], postId, createdAt);
-    } catch (err) {
-      logger.warn('Feed fan-out error', { error: err instanceof Error ? err.message : String(err) });
-    }
+/**
+ * Durable Kafka consumer (`feed-service-group`) replacing fire-and-forget Redis Pub/Sub.
+ * Multi-replica feed-service instances share partition load without duplicating fan-out work.
+ */
+export async function startFeedEventConsumer(): Promise<KafkaConsumerHandle> {
+  return runKafkaConsumer({
+    clientId: 'feed-service',
+    groupId: 'feed-service-group',
+    topics: [KAFKA_TOPICS.POST_EVENTS, KAFKA_TOPICS.USER_EVENTS],
+    redis,
+    logger,
+    onEvent: async (envelope) => {
+      if (envelope.eventType === 'post.created') {
+        const { postId, authorId, createdAt } = envelope.payload as {
+          postId: string;
+          authorId: string;
+          createdAt: number;
+        };
+        const followerIds = await fetchFollowerIds(authorId);
+        await TimelineModel.pushToTimelines([authorId, ...followerIds], postId, createdAt || Date.now());
+        return;
+      }
+
+      if (envelope.eventType === 'post.deleted' || envelope.eventType === 'post.archived') {
+        const { postId, authorId } = envelope.payload as { postId: string; authorId: string };
+        const followerIds = await fetchFollowerIds(authorId);
+        await TimelineModel.removeFromTimelines([authorId, ...followerIds], postId);
+        return;
+      }
+
+      if (envelope.eventType === 'user.profile.updated') {
+        const { user } = envelope.payload as { user?: UserSummary };
+        if (user?.id) {
+          await setUserSummary(redis, user);
+        }
+      }
+    },
   });
 }
 

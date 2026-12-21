@@ -1,7 +1,7 @@
 import type { Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
-import { getUserSummaries, HttpError } from '@infliq/shared';
-import { redis } from '../config';
+import { getUserSummaries, HttpError, KAFKA_TOPICS } from '@infliq/shared';
+import { kafkaProducer, logger, redis } from '../config';
 import { MediaModel } from '../models/media';
 import { createPostSchema, PostModel, updatePostSchema } from '../models/post';
 
@@ -45,9 +45,15 @@ export const postController = {
       });
 
       if (!isStory) {
-        await redis
-          .publish('events:post.created', JSON.stringify({ postId: post.id, authorId, createdAt: Date.now() }))
-          .catch(() => {});
+        await kafkaProducer
+          .publishEvent(KAFKA_TOPICS.POST_EVENTS, authorId, 'post.created', {
+            postId: String(post.id),
+            authorId,
+            type: input.type,
+            feedChannel: post.feed_channel,
+            createdAt: Date.now(),
+          })
+          .catch((err) => logger.error('Failed to publish post.created', { postId: post.id, error: err.message }));
       }
 
       const [hydrated] = await hydratePosts([post]);
@@ -173,6 +179,16 @@ export const postController = {
 
       const updated = await PostModel.updateByAuthor(req.params.id, req.user!.sub, fields);
       if (!updated) throw new HttpError(404, 'Post not found', 'NOT_FOUND');
+
+      if (patch.isArchived === true) {
+        await kafkaProducer
+          .publishEvent(KAFKA_TOPICS.POST_EVENTS, req.user!.sub, 'post.archived', {
+            postId: String(updated.id),
+            authorId: req.user!.sub,
+          })
+          .catch((err) => logger.error('Failed to publish post.archived', { postId: updated.id, error: err.message }));
+      }
+
       res.json({ success: true, post: updated });
     } catch (err) {
       next(err);
@@ -192,6 +208,14 @@ export const postController = {
     try {
       const updated = await PostModel.softDeleteByAuthor(req.params.id, req.user!.sub);
       if (!updated) throw new HttpError(404, 'Post not found', 'NOT_FOUND');
+
+      await kafkaProducer
+        .publishEvent(KAFKA_TOPICS.POST_EVENTS, req.user!.sub, 'post.deleted', {
+          postId: req.params.id,
+          authorId: req.user!.sub,
+        })
+        .catch((err) => logger.error('Failed to publish post.deleted', { postId: req.params.id, error: err.message }));
+
       res.json({ success: true });
     } catch (err) {
       next(err);
@@ -230,7 +254,16 @@ export const postController = {
 
   async removeInternal(req: Request, res: Response, next: NextFunction) {
     try {
+      const post = await PostModel.findPublishedById(req.params.id);
       await PostModel.softDeleteById(req.params.id);
+      if (post) {
+        await kafkaProducer
+          .publishEvent(KAFKA_TOPICS.POST_EVENTS, String(post.author_id), 'post.deleted', {
+            postId: String(post.id),
+            authorId: String(post.author_id),
+          })
+          .catch((err) => logger.error('Failed to publish post.deleted', { postId: post.id, error: err.message }));
+      }
       res.json({ success: true });
     } catch (err) {
       next(err);

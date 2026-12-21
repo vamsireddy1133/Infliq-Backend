@@ -3,7 +3,14 @@ import path from 'path';
 dotenv.config({ path: path.resolve(__dirname, '../../../../.env') });
 
 import { S3Client } from '@aws-sdk/client-s3';
-import { createDb, createLogger, createMediaQueue, createRedisClient } from '@infliq/shared';
+import {
+  createDb,
+  createKafkaProducer,
+  createLogger,
+  createMediaQueue,
+  createRedisClient,
+  type KafkaProducerClient,
+} from '@infliq/shared';
 
 export const logger = createLogger('post-media-service');
 export const PORT = Number(process.env.PORT || 3003);
@@ -19,4 +26,5 @@ export const CDN_BASE_URL = (process.env.CDN_BASE_URL || 'https://media.infliq.c
 export const db = createDb(DATABASE_URL, path.resolve(__dirname, '../../migrations'));
 export const redis = createRedisClient();
 export const mediaQueue: ReturnType<typeof createMediaQueue> = createMediaQueue();
+export const kafkaProducer: KafkaProducerClient = createKafkaProducer('post-media-service', logger);
 export const s3 = new S3Client({ region: AWS_REGION });

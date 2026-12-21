@@ -19,6 +19,15 @@ export const TimelineModel = {
     await pipeline.exec();
   },
 
+  async removeFromTimelines(userIds: string[], postId: string) {
+    if (userIds.length === 0) return;
+    const pipeline = redis.pipeline();
+    for (const uid of userIds) {
+      pipeline.zrem(timelineKey(uid), postId);
+    }
+    await pipeline.exec();
+  },
+
   warmTimeline(userId: string, posts: Array<Record<string, unknown>>) {
     if (posts.length === 0) return;
     const pipeline = redis.pipeline();
