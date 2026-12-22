@@ -1,11 +1,17 @@
 import Redis from 'ioredis';
 
 export function createRedisClient(url = process.env.REDIS_URL || 'redis://localhost:6379'): Redis {
-  return new Redis(url, {
-    maxRetriesPerRequest: null,
+  const client = new Redis(url, {
+    maxRetriesPerRequest: 1,
+    enableOfflineQueue: false,
     enableReadyCheck: true,
     lazyConnect: false,
+    retryStrategy: (times) => Math.min(times * 500, 10000),
   });
+  client.on('error', () => {
+    // Prevent unhandled error event crashes/spam when Redis is temporarily unavailable
+  });
+  return client;
 }
 
 export function getBullRedisOptions(url = process.env.REDIS_URL || 'redis://localhost:6379') {

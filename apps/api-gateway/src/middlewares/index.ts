@@ -36,6 +36,7 @@ function createRedisLimiter(options: {
   skip?: (req: Request) => boolean;
 }): RateLimitRequestHandler {
   const windowSeconds = Math.ceil(options.windowMs / 1000);
+  const useRedisStore = process.env.REDIS_RATE_LIMIT === 'true';
   return rateLimit({
     windowMs: options.windowMs,
     max: options.max,
@@ -44,11 +45,19 @@ function createRedisLimiter(options: {
     passOnStoreError: true, // Safe fallback if Redis is briefly unavailable
     keyGenerator: options.keyGenerator,
     skip: options.skip,
-    store: new RedisStore({
-      prefix: `rl:${options.prefix}:`,
-      sendCommand: (...args: string[]) =>
-        redis.call(args[0], ...args.slice(1)) as Promise<RedisReply>,
-    }),
+    ...(useRedisStore
+      ? {
+          store: new RedisStore({
+            prefix: `rl:${options.prefix}:`,
+            sendCommand: (...args: string[]) => {
+              if (redis.status !== 'ready') {
+                return Promise.reject(new Error('Redis unavailable'));
+              }
+              return redis.call(args[0], ...args.slice(1)) as Promise<RedisReply>;
+            },
+          }),
+        }
+      : {}),
     handler: (_req: Request, res: Response) => {
       res.setHeader('Retry-After', String(windowSeconds));
       res.status(429).json({
