@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
 import type { Request, Response, NextFunction } from 'express';
 import type { JwtUserPayload } from './types';
@@ -22,6 +23,7 @@ export function signAccessToken(payload: Omit<JwtUserPayload, 'type'>, secret = 
   return jwt.sign({ ...payload, type: 'access' }, secret, {
     algorithm: 'HS256',
     expiresIn: '15m',
+    jwtid: crypto.randomUUID(),
   });
 }
 
@@ -30,6 +32,7 @@ export function signRefreshToken(payload: Omit<JwtUserPayload, 'type'>): string 
   return jwt.sign({ ...payload, type: 'refresh' }, refreshSecret, {
     algorithm: 'HS256',
     expiresIn: '30d',
+    jwtid: crypto.randomUUID(),
   });
 }
 
