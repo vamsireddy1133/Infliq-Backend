@@ -5,34 +5,36 @@ import { kafkaProducer, logger, redis } from '../config';
 import { MediaModel } from '../models/media';
 import { createPostSchema, PostModel, updatePostSchema } from '../models/post';
 
-async function hydratePosts(posts: Array<Record<string, unknown>>) {
+async function attachMedia(posts: Array<Record<string, unknown>>) {
   if (posts.length === 0) return [];
-  const authorIds = posts.filter((p) => !p.is_anonymous).map((p) => String(p.author_id));
   const allMediaIds = Array.from(
     new Set(
       posts.flatMap((p) => (Array.isArray(p.media_ids) ? (p.media_ids as string[]).map(String) : []))
     )
   );
-
-  const [summaries, mediaRows] = await Promise.all([
-    getUserSummaries(redis, authorIds),
-    allMediaIds.length > 0 ? MediaModel.findByIds(allMediaIds) : Promise.resolve([]),
-  ]);
-
+  const mediaRows = allMediaIds.length > 0 ? await MediaModel.findByIds(allMediaIds) : [];
   const mediaMap = new Map<string, Record<string, unknown>>();
   for (const m of mediaRows as Array<Record<string, unknown>>) {
     mediaMap.set(String(m.id), m);
   }
-
   return posts.map((p) => {
     const ids = Array.isArray(p.media_ids) ? (p.media_ids as string[]) : [];
-    const media = ids.map((id) => mediaMap.get(String(id))).filter(Boolean);
-    return {
-      ...p,
-      author: p.is_anonymous ? null : summaries.get(String(p.author_id)) || null,
-      media,
-    };
+    return { ...p, media: ids.map((id) => mediaMap.get(String(id))).filter(Boolean) };
   });
+}
+
+async function hydratePosts(posts: Array<Record<string, unknown>>) {
+  if (posts.length === 0) return [];
+  const authorIds = posts.filter((p) => !p.is_anonymous).map((p) => String(p.author_id));
+  const [summaries, withMedia] = await Promise.all([
+    getUserSummaries(redis, authorIds),
+    attachMedia(posts),
+  ]);
+
+  return withMedia.map((p) => ({
+    ...p,
+    author: p.is_anonymous ? null : summaries.get(String(p.author_id)) || null,
+  }));
 }
 
 export const postController = {
@@ -250,7 +252,7 @@ export const postController = {
         return;
       }
       const posts = await PostModel.findPublishedByIds(postIds);
-      res.json({ posts });
+      res.json({ posts: await attachMedia(posts) });
     } catch (err) {
       next(err);
     }
@@ -266,7 +268,7 @@ export const postController = {
         return;
       }
       const posts = await PostModel.findPublishedByAuthors(authorIds, limit);
-      res.json({ posts });
+      res.json({ posts: await attachMedia(posts) });
     } catch (err) {
       next(err);
     }
@@ -301,7 +303,7 @@ export const postController = {
         limit,
         offset,
       });
-      res.json({ posts });
+      res.json({ posts: await attachMedia(posts) });
     } catch (err) {
       next(err);
     }
