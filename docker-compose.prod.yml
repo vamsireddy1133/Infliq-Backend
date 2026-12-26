@@ -1,0 +1,300 @@
+services:
+  caddy:
+    image: caddy:2-alpine
+    container_name: infliq-caddy
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      API_DOMAIN: ${API_DOMAIN:-:80}
+    command: >
+      sh -c 'printf "%s {\n  reverse_proxy api-gateway:3000\n}\n" "$API_DOMAIN" > /etc/caddy/Caddyfile && caddy run --config /etc/caddy/Caddyfile --adapter caddyfile'
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - api-gateway
+
+  redis:
+    image: redis:7-alpine
+    container_name: infliq-redis
+    restart: unless-stopped
+    command: redis-server --appendonly yes
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  kafka:
+    image: apache/kafka:3.9.0
+    container_name: infliq-kafka
+    restart: unless-stopped
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_LISTENERS: PLAINTEXT://:29092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:29092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_NUM_PARTITIONS: 3
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+    volumes:
+      - kafka_data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:29092 --list >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 15
+      start_period: 25s
+
+  api-gateway:
+    build:
+      context: .
+      dockerfile: apps/api-gateway/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      REDIS_URL: redis://redis:6379
+      REDIS_RATE_LIMIT: "true"
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-}
+      JWT_SECRET: ${JWT_SECRET}
+      AUTH_SERVICE_URL: http://auth-user-service:3001
+      SOCIAL_SERVICE_URL: http://social-graph-service:3002
+      POSTS_SERVICE_URL: http://post-media-service:3003
+      FEED_SERVICE_URL: http://feed-service:3004
+      ENGAGEMENT_SERVICE_URL: http://engagement-service:3005
+      ADMIN_SERVICE_URL: http://admin-service:3006
+      PAYMENT_SERVICE_URL: http://payment-service:3007
+    depends_on:
+      redis:
+        condition: service_healthy
+      auth-user-service:
+        condition: service_started
+      social-graph-service:
+        condition: service_started
+      post-media-service:
+        condition: service_started
+      feed-service:
+        condition: service_started
+      engagement-service:
+        condition: service_started
+      admin-service:
+        condition: service_started
+      payment-service:
+        condition: service_started
+
+  auth-user-service:
+    build:
+      context: .
+      dockerfile: apps/auth-user-service/Dockerfile
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: 3001
+      DATABASE_URL: ${AUTH_DATABASE_URL}
+      DB_AUTH_MODE: ${DB_AUTH_MODE:-iam}
+      RDS_REGION: ${RDS_REGION:-ap-south-2}
+      DB_SSL: "true"
+      DB_POOL_MIN: ${DB_POOL_MIN:-1}
+      DB_POOL_MAX: ${DB_POOL_MAX:-5}
+      REDIS_URL: redis://redis:6379
+      KAFKA_ENABLED: ${KAFKA_ENABLED:-true}
+      KAFKA_BROKERS: kafka:29092
+      KAFKA_CLIENT_ID: auth-user-service
+      JWT_SECRET: ${JWT_SECRET}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET}
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN}
+    depends_on:
+      redis:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+
+  social-graph-service:
+    build:
+      context: .
+      dockerfile: apps/social-graph-service/Dockerfile
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: 3002
+      DATABASE_URL: ${SOCIAL_DATABASE_URL}
+      DB_AUTH_MODE: ${DB_AUTH_MODE:-iam}
+      RDS_REGION: ${RDS_REGION:-ap-south-2}
+      DB_SSL: "true"
+      DB_POOL_MIN: ${DB_POOL_MIN:-1}
+      DB_POOL_MAX: ${DB_POOL_MAX:-5}
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: ${JWT_SECRET}
+      AUTH_SERVICE_URL: http://auth-user-service:3001
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN}
+    depends_on:
+      redis:
+        condition: service_healthy
+
+  post-media-service:
+    build:
+      context: .
+      dockerfile: apps/post-media-service/Dockerfile
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: 3003
+      DATABASE_URL: ${POSTS_DATABASE_URL}
+      DB_AUTH_MODE: ${DB_AUTH_MODE:-iam}
+      RDS_REGION: ${RDS_REGION:-ap-south-2}
+      DB_SSL: "true"
+      DB_POOL_MIN: ${DB_POOL_MIN:-1}
+      DB_POOL_MAX: ${DB_POOL_MAX:-5}
+      REDIS_URL: redis://redis:6379
+      KAFKA_ENABLED: ${KAFKA_ENABLED:-true}
+      KAFKA_BROKERS: kafka:29092
+      KAFKA_CLIENT_ID: post-media-service
+      JWT_SECRET: ${JWT_SECRET}
+      AUTH_SERVICE_URL: http://auth-user-service:3001
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN}
+      AWS_REGION: ${AWS_REGION:-ap-south-2}
+      S3_BUCKET: ${S3_BUCKET:-infliq-media-dev}
+      CDN_BASE_URL: ${CDN_BASE_URL:-https://media.infliq.com}
+    depends_on:
+      redis:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+
+  media-worker:
+    build:
+      context: .
+      dockerfile: apps/media-worker/Dockerfile
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      REDIS_URL: redis://redis:6379
+      KAFKA_ENABLED: ${KAFKA_ENABLED:-true}
+      KAFKA_BROKERS: kafka:29092
+      KAFKA_CLIENT_ID: media-worker
+      AWS_REGION: ${AWS_REGION:-ap-south-2}
+      S3_BUCKET: ${S3_BUCKET:-infliq-media-dev}
+      CDN_BASE_URL: ${CDN_BASE_URL:-https://media.infliq.com}
+    depends_on:
+      redis:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+
+  feed-service:
+    build:
+      context: .
+      dockerfile: apps/feed-service/Dockerfile
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: 3004
+      REDIS_URL: redis://redis:6379
+      KAFKA_ENABLED: ${KAFKA_ENABLED:-true}
+      KAFKA_BROKERS: kafka:29092
+      KAFKA_CLIENT_ID: feed-service
+      CELEBRITY_FOLLOWER_THRESHOLD: ${CELEBRITY_FOLLOWER_THRESHOLD:-10000}
+      JWT_SECRET: ${JWT_SECRET}
+      AUTH_SERVICE_URL: http://auth-user-service:3001
+      SOCIAL_SERVICE_URL: http://social-graph-service:3002
+      POSTS_SERVICE_URL: http://post-media-service:3003
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN}
+    depends_on:
+      redis:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+
+  engagement-service:
+    build:
+      context: .
+      dockerfile: apps/engagement-service/Dockerfile
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: 3005
+      DATABASE_URL: ${ENGAGEMENT_DATABASE_URL}
+      DB_AUTH_MODE: ${DB_AUTH_MODE:-iam}
+      RDS_REGION: ${RDS_REGION:-ap-south-2}
+      DB_SSL: "true"
+      DB_POOL_MIN: ${DB_POOL_MIN:-1}
+      DB_POOL_MAX: ${DB_POOL_MAX:-5}
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: ${JWT_SECRET}
+      AUTH_SERVICE_URL: http://auth-user-service:3001
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN}
+    depends_on:
+      redis:
+        condition: service_healthy
+
+  admin-service:
+    build:
+      context: .
+      dockerfile: apps/admin-service/Dockerfile
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: 3006
+      DATABASE_URL: ${ADMIN_DATABASE_URL}
+      DB_AUTH_MODE: ${DB_AUTH_MODE:-iam}
+      RDS_REGION: ${RDS_REGION:-ap-south-2}
+      DB_SSL: "true"
+      DB_POOL_MIN: ${DB_POOL_MIN:-1}
+      DB_POOL_MAX: ${DB_POOL_MAX:-5}
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: ${JWT_SECRET}
+      ADMIN_JWT_SECRET: ${ADMIN_JWT_SECRET}
+      AUTH_SERVICE_URL: http://auth-user-service:3001
+      ENGAGEMENT_SERVICE_URL: http://engagement-service:3005
+      POSTS_SERVICE_URL: http://post-media-service:3003
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN}
+    depends_on:
+      redis:
+        condition: service_healthy
+
+  payment-service:
+    build:
+      context: .
+      dockerfile: apps/payment-service/Dockerfile
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: 3007
+      DATABASE_URL: ${PAYMENTS_DATABASE_URL}
+      DB_AUTH_MODE: ${DB_AUTH_MODE:-iam}
+      RDS_REGION: ${RDS_REGION:-ap-south-2}
+      DB_SSL: "true"
+      DB_POOL_MIN: ${DB_POOL_MIN:-1}
+      DB_POOL_MAX: ${DB_POOL_MAX:-5}
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: ${JWT_SECRET}
+      AUTH_SERVICE_URL: http://auth-user-service:3001
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN}
+      EASEBUZZ_KEY: ${EASEBUZZ_KEY:-}
+      EASEBUZZ_SALT: ${EASEBUZZ_SALT:-}
+      EASEBUZZ_ENV: ${EASEBUZZ_ENV:-test}
+      EASEBUZZ_SURL: ${EASEBUZZ_SURL:-https://api.infliq.com/api/payments/webhooks/easebuzz}
+      EASEBUZZ_FURL: ${EASEBUZZ_FURL:-https://api.infliq.com/api/payments/webhooks/easebuzz}
+    depends_on:
+      redis:
+        condition: service_healthy
+
+volumes:
+  caddy_data:
+  caddy_config:
+  redis_data:
+  kafka_data:

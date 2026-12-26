@@ -7,6 +7,7 @@ export const openApiSpec = {
       'Single API Gateway for Infliq Phase 1 services. Auth & User Service is aligned with all Mobile & Web Figma screens (Login, Register + OTP, Forgot/Reset Password, Personal Info, Password & Security, Notification Preferences, Language, Accessibility, Verified, and Account Tools).',
   },
   servers: [
+    { url: '/', description: 'Current Server' },
     { url: 'http://localhost:3000', description: 'Local Development' },
     { url: 'https://api.infliq.com', description: 'Production' },
   ],

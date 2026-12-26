@@ -8,6 +8,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
+    "@aws-sdk/rds-signer": "^3.1197.0",
     "bullmq": "^5.34.3",
     "express": "^4.21.2",
     "ioredis": "^5.4.2",
