@@ -69,6 +69,9 @@ services:
       PORT: 3000
       REDIS_URL: redis://redis:6379
       REDIS_RATE_LIMIT: "true"
+      RATE_LIMIT_PER_MIN: ${RATE_LIMIT_PER_MIN:-300}
+      AUTH_RATE_LIMIT_MAX: ${AUTH_RATE_LIMIT_MAX:-15}
+      WRITE_RATE_LIMIT_MAX: ${WRITE_RATE_LIMIT_MAX:-45}
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-}
       JWT_SECRET: ${JWT_SECRET}
       AUTH_SERVICE_URL: http://auth-user-service:3001
