@@ -8,11 +8,31 @@ import { createPostSchema, PostModel, updatePostSchema } from '../models/post';
 async function hydratePosts(posts: Array<Record<string, unknown>>) {
   if (posts.length === 0) return [];
   const authorIds = posts.filter((p) => !p.is_anonymous).map((p) => String(p.author_id));
-  const summaries = await getUserSummaries(redis, authorIds);
-  return posts.map((p) => ({
-    ...p,
-    author: p.is_anonymous ? null : summaries.get(String(p.author_id)) || null,
-  }));
+  const allMediaIds = Array.from(
+    new Set(
+      posts.flatMap((p) => (Array.isArray(p.media_ids) ? (p.media_ids as string[]).map(String) : []))
+    )
+  );
+
+  const [summaries, mediaRows] = await Promise.all([
+    getUserSummaries(redis, authorIds),
+    allMediaIds.length > 0 ? MediaModel.findByIds(allMediaIds) : Promise.resolve([]),
+  ]);
+
+  const mediaMap = new Map<string, Record<string, unknown>>();
+  for (const m of mediaRows as Array<Record<string, unknown>>) {
+    mediaMap.set(String(m.id), m);
+  }
+
+  return posts.map((p) => {
+    const ids = Array.isArray(p.media_ids) ? (p.media_ids as string[]) : [];
+    const media = ids.map((id) => mediaMap.get(String(id))).filter(Boolean);
+    return {
+      ...p,
+      author: p.is_anonymous ? null : summaries.get(String(p.author_id)) || null,
+      media,
+    };
+  });
 }
 
 export const postController = {
