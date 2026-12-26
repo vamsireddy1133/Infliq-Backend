@@ -7,9 +7,8 @@ export const openApiSpec = {
       'Single API Gateway for Infliq Phase 1 services. Auth & User Service is aligned with all Mobile & Web Figma screens (Login, Register + OTP, Forgot/Reset Password, Personal Info, Password & Security, Notification Preferences, Language, Accessibility, Verified, and Account Tools).',
   },
   servers: [
-    { url: '/', description: 'Current Server' },
+    { url: '/', description: 'Live / Current Server' },
     { url: 'http://localhost:3000', description: 'Local Development' },
-    { url: 'https://api.infliq.com', description: 'Production' },
   ],
   components: {
     securitySchemes: {
@@ -20,11 +19,120 @@ export const openApiSpec = {
     '/health': { get: { summary: 'Gateway health check', responses: { '200': { description: 'OK' } } } },
 
     // Auth (Mobile + Web)
-    '/api/auth/otp/send': { post: { tags: ['Auth'], summary: 'Send 6-digit OTP (phone or email)', responses: { '200': { description: 'Sent' } } } },
-    '/api/auth/otp/verify': { post: { tags: ['Auth'], summary: 'Verify 6-digit OTP', responses: { '200': { description: 'Verified' } } } },
-    '/api/auth/register': { post: { tags: ['Auth'], summary: 'Register (Mobile: phone+otp+username+password, Web: email/phone+username+password)', responses: { '201': { description: 'Created' } } } },
-    '/api/auth/login': { post: { tags: ['Auth'], summary: 'Login with username, email, or mobile + rememberMe', responses: { '200': { description: 'OK' } } } },
-    '/api/auth/refresh': { post: { tags: ['Auth'], summary: 'Rotate refresh token & issue new access token', responses: { '200': { description: 'OK' } } } },
+    '/api/auth/otp/send': {
+      post: {
+        tags: ['Auth'],
+        summary: 'Send 6-digit OTP (phone or email; staging static OTP: 123456)',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['channel', 'target', 'purpose'],
+                properties: {
+                  channel: { type: 'string', enum: ['email', 'phone'], example: 'phone' },
+                  target: { type: 'string', example: '8309470360' },
+                  purpose: { type: 'string', enum: ['register', 'reset_password', 'login', 'verify_contact'], example: 'register' },
+                },
+              },
+            },
+          },
+        },
+        responses: { '200': { description: 'Sent' } },
+      },
+    },
+    '/api/auth/otp/verify': {
+      post: {
+        tags: ['Auth'],
+        summary: 'Verify 6-digit OTP (staging static OTP: 123456)',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['target', 'purpose', 'code'],
+                properties: {
+                  target: { type: 'string', example: '8309470360' },
+                  purpose: { type: 'string', enum: ['register', 'reset_password', 'login', 'verify_contact'], example: 'register' },
+                  code: { type: 'string', example: '123456' },
+                },
+              },
+            },
+          },
+        },
+        responses: { '200': { description: 'Verified' } },
+      },
+    },
+    '/api/auth/register': {
+      post: {
+        tags: ['Auth'],
+        summary: 'Register new user (otp optional; staging static OTP: 123456)',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['username', 'password'],
+                properties: {
+                  name: { type: 'string', example: 'Vamsi Reddy' },
+                  username: { type: 'string', example: 'vamsireddy' },
+                  email: { type: 'string', example: 'vamsi@example.com' },
+                  phone: { type: 'string', example: '8309470360' },
+                  password: { type: 'string', example: 'Vamsi@12345' },
+                  otp: { type: 'string', example: '123456' },
+                },
+              },
+            },
+          },
+        },
+        responses: { '201': { description: 'Created' } },
+      },
+    },
+    '/api/auth/login': {
+      post: {
+        tags: ['Auth'],
+        summary: 'Login with username, email, or mobile + rememberMe',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['identifier', 'password'],
+                properties: {
+                  identifier: { type: 'string', example: 'vamsireddy' },
+                  password: { type: 'string', example: 'Vamsi@12345' },
+                  rememberMe: { type: 'boolean', example: true },
+                },
+              },
+            },
+          },
+        },
+        responses: { '200': { description: 'OK' } },
+      },
+    },
+    '/api/auth/refresh': {
+      post: {
+        tags: ['Auth'],
+        summary: 'Rotate refresh token & issue new access token',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['refreshToken'],
+                properties: { refreshToken: { type: 'string' } },
+              },
+            },
+          },
+        },
+        responses: { '200': { description: 'OK' } },
+      },
+    },
     '/api/auth/logout': { post: { tags: ['Auth'], summary: 'Revoke current refresh token', responses: { '200': { description: 'OK' } } } },
     '/api/auth/forgot-password': { post: { tags: ['Auth'], summary: 'Send password reset code to email or mobile', responses: { '200': { description: 'Sent' } } } },
     '/api/auth/reset-password': { post: { tags: ['Auth'], summary: 'Reset password using code & revoke all sessions', responses: { '200': { description: 'Reset' } } } },
@@ -92,11 +200,55 @@ export const openApiSpec = {
     '/api/social/muted': { get: { tags: ['Social Graph'], summary: 'List muted accounts', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
 
     // Post & Media Service (Service #3 — Mobile + Web Figma aligned)
-    '/api/media/presign': { post: { tags: ['Posts & Media'], summary: 'Get direct-to-S3 pre-signed upload URL', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+    '/api/media/presign': {
+      post: {
+        tags: ['Posts & Media'],
+        summary: 'Get direct-to-S3 pre-signed upload URL (image or video)',
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['kind', 'mimeType', 'sizeBytes'],
+                properties: {
+                  kind: { type: 'string', enum: ['image', 'video'], example: 'image' },
+                  mimeType: { type: 'string', example: 'image/jpeg' },
+                  sizeBytes: { type: 'integer', example: 245000 },
+                },
+              },
+            },
+          },
+        },
+        responses: { '200': { description: 'OK' } },
+      },
+    },
     '/api/media/{mediaId}/complete': { post: { tags: ['Posts & Media'], summary: 'Notify upload complete & enqueue BullMQ worker', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Queued' } } } },
-    '/api/media/{mediaId}': { get: { tags: ['Posts & Media'], summary: 'Get media processing status & CloudFront URLs', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+    '/api/media/{mediaId}': { get: { tags: ['Posts & Media'], summary: 'Get media processing status & CDN URLs', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
     '/api/posts': {
-      post: { tags: ['Posts & Media'], summary: 'Create post (post | short | story | vision | ghost_note | verified_voice)', security: [{ bearerAuth: [] }], responses: { '201': { description: 'Created' } } },
+      post: {
+        tags: ['Posts & Media'],
+        summary: 'Create post (post | short | story | vision | ghost_note | verified_voice)',
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                properties: {
+                  type: { type: 'string', enum: ['post', 'short', 'story', 'vision', 'ghost_note', 'verified_voice'], example: 'post' },
+                  caption: { type: 'string', example: 'Hello INFLIQ!' },
+                  visibility: { type: 'string', enum: ['public', 'followers', 'private'], example: 'public' },
+                  mediaIds: { type: 'array', items: { type: 'string' }, example: [] },
+                },
+              },
+            },
+          },
+        },
+        responses: { '201': { description: 'Created' } },
+      },
       get: { tags: ['Posts & Media'], summary: 'List posts with filters (type, feedChannel, communityId, authorId, category)', responses: { '200': { description: 'OK' } } },
     },
     '/api/posts/stories': { get: { tags: ['Posts & Media'], summary: 'List active 24h stories', responses: { '200': { description: 'OK' } } } },

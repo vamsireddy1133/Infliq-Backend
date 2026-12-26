@@ -6,7 +6,10 @@ import { isFfmpegAvailable, transcodeVideoToHlsAndThumb } from './ffmpegService'
 export async function processMediaJob(data: MediaJobPayload) {
   logger.info('Processing media job', { mediaId: data.mediaId, kind: data.kind, s3Key: data.s3Key });
 
-  const hasAwsCreds = Boolean(process.env.AWS_ACCESS_KEY_ID && process.env.AWS_SECRET_ACCESS_KEY);
+  const hasAwsCreds = Boolean(
+    (process.env.AWS_ACCESS_KEY_ID && process.env.AWS_SECRET_ACCESS_KEY) ||
+    process.env.NODE_ENV === 'production'
+  );
   if (hasAwsCreds) {
     await s3.send(new HeadObjectCommand({ Bucket: S3_BUCKET, Key: data.s3Key }));
   }
