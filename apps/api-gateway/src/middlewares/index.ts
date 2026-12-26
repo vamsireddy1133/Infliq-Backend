@@ -49,9 +49,15 @@ function createRedisLimiter(options: {
       ? {
           store: new RedisStore({
             prefix: `rl:${options.prefix}:`,
-            sendCommand: (...args: string[]) => {
+            sendCommand: async (...args: string[]) => {
               if (redis.status !== 'ready') {
-                return Promise.reject(new Error('Redis unavailable'));
+                await new Promise<void>((resolve, reject) => {
+                  const timer = setTimeout(() => reject(new Error('Redis unavailable')), 5000);
+                  redis.once('ready', () => {
+                    clearTimeout(timer);
+                    resolve();
+                  });
+                });
               }
               return redis.call(args[0], ...args.slice(1)) as Promise<RedisReply>;
             },
