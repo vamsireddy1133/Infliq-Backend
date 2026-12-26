@@ -5,7 +5,7 @@ import { kafkaProducer, logger, redis } from '../config';
 import { MediaModel } from '../models/media';
 import { createPostSchema, PostModel, updatePostSchema } from '../models/post';
 
-async function attachMedia(posts: Array<Record<string, unknown>>) {
+async function attachMedia(posts: Array<Record<string, unknown>>): Promise<Array<Record<string, unknown>>> {
   if (posts.length === 0) return [];
   const allMediaIds = Array.from(
     new Set(
