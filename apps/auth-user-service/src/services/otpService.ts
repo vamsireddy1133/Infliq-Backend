@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import { HttpError } from '@infliq/shared';
 import { logger, redis } from '../config';
+import { isSmtpConfigured, sendOtpEmail } from './emailService';
 
 export type OtpPurpose = 'register' | 'reset_password' | 'login' | 'verify_contact';
 
@@ -31,19 +32,35 @@ export async function issueOtp(purpose: OtpPurpose, target: string): Promise<{ e
     throw new HttpError(429, 'Please wait before requesting another code', 'OTP_COOLDOWN');
   }
 
+  const isEmailTarget = norm.includes('@');
+  const smtpReady = isEmailTarget && isSmtpConfigured();
   const staticOtp = process.env.STATIC_OTP_CODE?.trim();
-  const code = staticOtp || String(crypto.randomInt(100000, 999999));
+  // When SMTP is configured for email targets, always issue a real random 6-digit OTP and email it.
+  // Otherwise fall back to STATIC_OTP_CODE (e.g. 123456 for staging phone OTPs) or a random code.
+  const code = smtpReady ? String(crypto.randomInt(100000, 999999)) : staticOtp || String(crypto.randomInt(100000, 999999));
   const payload = JSON.stringify({ hash: hashOtp(code), attempts: 0 });
 
   await redis.set(otpKey(purpose, norm), payload, 'EX', OTP_TTL_SECONDS);
   await redis.set(cooldownKey(purpose, norm), '1', 'EX', OTP_COOLDOWN_SECONDS);
 
-  // In production, plug in Twilio SMS / AWS SES email delivery here.
-  logger.info('OTP issued', { purpose, target: norm });
+  if (smtpReady) {
+    try {
+      await sendOtpEmail(norm, purpose, code);
+    } catch (err) {
+      logger.error('Failed to send OTP email via SMTP', {
+        target: norm,
+        purpose,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      throw new HttpError(502, 'Failed to send verification email. Please try again.', 'EMAIL_DELIVERY_FAILED');
+    }
+  } else {
+    logger.info('OTP issued', { purpose, target: norm });
+  }
 
   return {
     expiresInSeconds: OTP_TTL_SECONDS,
-    ...(process.env.NODE_ENV !== 'production' ? { devCode: code } : {}),
+    ...(process.env.NODE_ENV !== 'production' && !smtpReady ? { devCode: code } : {}),
   };
 }
 
