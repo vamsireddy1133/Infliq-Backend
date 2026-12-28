@@ -60,7 +60,12 @@ export const PostModel = {
       .limit(params.limit)
       .offset(params.offset);
 
-    if (params.type) query.andWhere({ type: params.type });
+    if (params.type) {
+      query.andWhere({ type: params.type });
+    } else {
+      // Stories belong exclusively to /api/posts/stories (or explicit ?type=story), never mixed into general posts/feeds
+      query.andWhereNot({ type: 'story' });
+    }
     if (params.feedChannel) query.andWhere({ feed_channel: params.feedChannel });
     if (params.communityId) query.andWhere({ community_id: params.communityId });
     if (params.authorId) query.andWhere({ author_id: params.authorId });
@@ -92,6 +97,7 @@ export const PostModel = {
     return db('posts')
       .whereIn('author_id', authorIds)
       .andWhere({ status: 'published', is_archived: false })
+      .andWhereNot({ type: 'story' })
       .orderBy('created_at', 'desc')
       .limit(limit);
   },
