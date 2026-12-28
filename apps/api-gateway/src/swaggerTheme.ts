@@ -1,19 +1,28 @@
+export const INFLIQ_LOGO_SVG = `<svg viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <rect width="40" height="40" rx="11" fill="#5F03FF"/>
+  <circle cx="17" cy="22.5" r="8.5" stroke="#FFFFFF" stroke-width="3.4"/>
+  <path d="M23.5 29L18.8 28.5L23 23.8L23.5 29Z" fill="#FFFFFF"/>
+  <path d="M23.5 11.5C27.1 11.5 28.7 9.9 28.7 5.8C28.7 9.9 30.3 11.5 33.9 11.5C30.3 11.5 28.7 13.1 28.7 17.2C28.7 13.1 27.1 11.5 23.5 11.5Z" fill="#FFFFFF" stroke="#FFFFFF" stroke-width="1.1" stroke-linejoin="round"/>
+</svg>`;
+
 export const INFLIQ_SWAGGER_CSS = `
   :root {
-    --infliq-primary: #5F03FF;
-    --infliq-deep: #13197D;
-    --infliq-bg: #F6F7FB;
+    --infliq-accent: #5B21B6;
+    --infliq-accent-soft: #F3F0FF;
+    --infliq-bg: #F8FAFC;
     --infliq-card: #FFFFFF;
-    --infliq-border: #E6E8F0;
-    --infliq-text: #14162B;
-    --infliq-muted: #667085;
+    --infliq-border: #E2E8F0;
+    --infliq-border-hover: #CBD5E1;
+    --infliq-text: #0F172A;
+    --infliq-muted: #64748B;
   }
 
   body {
     margin: 0;
     background: var(--infliq-bg);
-    font-family: 'DM Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    font-family: 'Inter', 'DM Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     color: var(--infliq-text);
+    -webkit-font-smoothing: antialiased;
   }
 
   /* Hide default SmartBear green topbar */
@@ -21,18 +30,26 @@ export const INFLIQ_SWAGGER_CSS = `
     display: none !important;
   }
 
-  /* Sticky INFLIQ Branded Header + Global Search */
+  /* Hide version & OAS 3.0 pills next to title */
+  .swagger-ui .info .title small,
+  .swagger-ui .info .title small.version-stamp {
+    display: none !important;
+  }
+
+  /* Calm, Clean Sticky INFLIQ Header + Global Search */
   #infliq-docs-header {
     position: sticky;
     top: 0;
     z-index: 1000;
-    background: linear-gradient(135deg, #13197D 0%, #5F03FF 100%);
-    color: #FFFFFF;
-    padding: 14px 24px;
-    box-shadow: 0 6px 24px rgba(19, 25, 125, 0.22);
+    background: rgba(255, 255, 255, 0.96);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    border-bottom: 1px solid var(--infliq-border);
+    padding: 12px 24px;
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
   }
   .infliq-header-inner {
-    max-width: 1200px;
+    max-width: 1180px;
     margin: 0 auto;
     display: flex;
     flex-wrap: wrap;
@@ -45,149 +62,171 @@ export const INFLIQ_SWAGGER_CSS = `
     align-items: center;
     gap: 12px;
   }
-  .infliq-logo-badge {
-    width: 38px;
-    height: 38px;
-    border-radius: 12px;
-    background: rgba(255, 255, 255, 0.16);
-    border: 1px solid rgba(255, 255, 255, 0.28);
+  .infliq-logo-icon {
+    width: 36px;
+    height: 36px;
+    border-radius: 10px;
     display: flex;
     align-items: center;
     justify-content: center;
-    font-weight: 800;
-    font-size: 18px;
-    letter-spacing: -0.5px;
-    color: #FFFFFF;
+    flex-shrink: 0;
+    box-shadow: 0 2px 6px rgba(95, 3, 255, 0.16);
+  }
+  .infliq-logo-icon img {
+    width: 36px;
+    height: 36px;
+    display: block;
+    border-radius: 10px;
   }
   .infliq-brand-title {
-    font-size: 18px;
+    font-size: 17px;
     font-weight: 700;
-    letter-spacing: 0.4px;
-    line-height: 1.15;
+    letter-spacing: -0.2px;
+    color: var(--infliq-text);
+    line-height: 1.2;
   }
   .infliq-brand-sub {
     font-size: 12px;
-    opacity: 0.85;
+    color: var(--infliq-muted);
+    font-weight: 500;
   }
 
   .infliq-search-wrap {
     flex: 1;
     min-width: 260px;
-    max-width: 520px;
+    max-width: 500px;
     position: relative;
     display: flex;
     align-items: center;
   }
   #infliq-api-search {
     width: 100%;
-    height: 42px;
-    padding: 0 110px 0 40px;
-    border-radius: 12px;
-    border: 1px solid rgba(255, 255, 255, 0.28);
-    background: rgba(255, 255, 255, 0.96);
-    color: #14162B;
-    font-size: 14px;
+    height: 40px;
+    padding: 0 104px 0 38px;
+    border-radius: 10px;
+    border: 1px solid var(--infliq-border);
+    background: #F8FAFC;
+    color: var(--infliq-text);
+    font-size: 13.5px;
     font-weight: 500;
     outline: none;
-    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.12);
-    transition: box-shadow 0.15s ease, border-color 0.15s ease;
+    transition: background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
   }
   #infliq-api-search:focus {
-    border-color: #FFFFFF;
-    box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.35);
+    background: #FFFFFF;
+    border-color: #94A3B8;
+    box-shadow: 0 0 0 3px rgba(148, 163, 184, 0.18);
   }
   #infliq-api-search::placeholder {
-    color: #667085;
+    color: #94A3B8;
   }
   .infliq-search-icon {
     position: absolute;
-    left: 13px;
-    color: #5F03FF;
-    font-size: 15px;
+    left: 12px;
+    width: 16px;
+    height: 16px;
+    color: #94A3B8;
     pointer-events: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
   }
   #infliq-search-count {
     position: absolute;
-    right: 10px;
+    right: 8px;
     font-size: 11.5px;
-    font-weight: 700;
-    color: #5F03FF;
-    background: #EFE9FF;
-    padding: 4px 10px;
+    font-weight: 600;
+    color: #475569;
+    background: #EEF2F6;
+    padding: 3px 9px;
     border-radius: 999px;
     pointer-events: none;
   }
   #infliq-no-results {
     display: none;
-    max-width: 1200px;
-    margin: 24px auto 0;
+    max-width: 1132px;
+    margin: 20px auto 0;
     padding: 28px 24px;
-    border-radius: 16px;
+    border-radius: 14px;
     background: #FFFFFF;
-    border: 1px dashed #C7B2FF;
+    border: 1px dashed var(--infliq-border-hover);
     text-align: center;
-    color: #475467;
-    font-size: 15px;
+    color: var(--infliq-muted);
+    font-size: 14.5px;
   }
   #infliq-no-results strong {
-    color: #5F03FF;
+    color: var(--infliq-text);
   }
 
   /* Clean Main Container */
   .swagger-ui .wrapper {
-    max-width: 1200px;
+    max-width: 1180px;
     padding: 0 24px;
   }
   .swagger-ui .info {
-    margin: 24px 0 18px;
+    margin: 22px 0 16px;
   }
   .swagger-ui .info .title {
-    font-size: 26px;
-    font-weight: 800;
+    font-size: 24px;
+    font-weight: 700;
+    letter-spacing: -0.3px;
     color: var(--infliq-text);
   }
-  .swagger-ui .info .title small {
-    background: #EFE9FF !important;
-    color: #5F03FF !important;
-    border-radius: 999px;
-    padding: 2px 10px;
-    font-weight: 700;
-  }
-  .swagger-ui .info .title small.version-stamp {
-    background: #13197D !important;
-    color: #FFFFFF !important;
+  .swagger-ui .info p {
+    color: var(--infliq-muted);
+    font-size: 14px;
+    margin-top: 6px;
   }
   .swagger-ui .scheme-container {
     background: var(--infliq-card);
     border: 1px solid var(--infliq-border);
-    border-radius: 14px;
-    box-shadow: 0 2px 8px rgba(16, 24, 40, 0.04);
-    padding: 14px 20px;
-    margin: 0 auto 20px;
-    max-width: 1152px;
+    border-radius: 12px;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+    padding: 12px 18px;
+    margin: 0 auto 18px;
+    max-width: 1132px;
+  }
+  .swagger-ui .servers-title {
+    font-size: 12px !important;
+    font-weight: 600 !important;
+    color: var(--infliq-muted) !important;
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+  }
+  .swagger-ui select {
+    border-radius: 8px !important;
+    border: 1px solid var(--infliq-border) !important;
+    background: #F8FAFC !important;
+    color: var(--infliq-text) !important;
+    font-weight: 600 !important;
+    padding: 6px 28px 6px 12px !important;
+    box-shadow: none !important;
   }
 
-  /* Module Cards (Clean Collapsed Accordion) */
+  /* Module Cards (Calm Accordion Cards) */
   .swagger-ui .opblock-tag-section {
     background: var(--infliq-card);
     border: 1px solid var(--infliq-border);
-    border-radius: 16px;
-    margin-bottom: 12px;
-    padding: 4px 16px;
-    box-shadow: 0 2px 6px rgba(16, 24, 40, 0.03);
+    border-radius: 14px;
+    margin-bottom: 10px;
+    padding: 2px 16px;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.025);
     transition: border-color 0.15s ease, box-shadow 0.15s ease;
   }
   .swagger-ui .opblock-tag-section:hover {
-    border-color: #C7B2FF;
-    box-shadow: 0 4px 14px rgba(95, 3, 255, 0.07);
+    border-color: var(--infliq-border-hover);
+    box-shadow: 0 3px 10px rgba(15, 23, 42, 0.04);
   }
   .swagger-ui .opblock-tag {
     border-bottom: none !important;
-    padding: 12px 4px !important;
+    padding: 13px 4px !important;
     margin: 0 !important;
-    font-size: 17px !important;
+    font-size: 16px !important;
     font-weight: 700 !important;
     color: var(--infliq-text) !important;
+    display: flex !important;
+    align-items: center !important;
+    gap: 10px !important;
   }
   .swagger-ui .opblock-tag:hover {
     background: transparent !important;
@@ -195,45 +234,193 @@ export const INFLIQ_SWAGGER_CSS = `
   .swagger-ui .opblock-tag small {
     font-size: 13px !important;
     color: var(--infliq-muted) !important;
-    font-weight: 500 !important;
+    font-weight: 400 !important;
+    flex: 1 !important;
+  }
+  .infliq-module-count {
+    display: inline-flex;
+    align-items: center;
+    padding: 3px 10px;
+    border-radius: 999px;
+    background: #F1F5F9;
+    border: 1px solid #E2E8F0;
+    color: #334155;
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+    margin-right: 6px;
+  }
+
+  /* Internal Module Search Bar */
+  .infliq-module-search-bar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 4px 0 12px;
+    padding: 8px 12px;
+    background: #F8FAFC;
+    border: 1px solid var(--infliq-border);
+    border-radius: 10px;
+  }
+  .infliq-module-search-icon {
+    color: #94A3B8;
+    display: flex;
+    align-items: center;
+    flex-shrink: 0;
+  }
+  .infliq-module-search-input {
+    flex: 1;
+    border: none;
+    background: transparent;
+    color: var(--infliq-text);
+    font-size: 13px;
+    font-weight: 500;
+    outline: none;
+  }
+  .infliq-module-search-input::placeholder {
+    color: #94A3B8;
+  }
+  .infliq-module-search-status {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--infliq-muted);
+    white-space: nowrap;
+  }
+  .infliq-module-empty {
+    display: none;
+    padding: 14px;
+    margin-bottom: 10px;
+    border-radius: 10px;
+    background: #F8FAFC;
+    border: 1px dashed var(--infliq-border-hover);
+    color: var(--infliq-muted);
+    font-size: 13px;
+    text-align: center;
   }
 
   /* Endpoint Rows Inside Expanded Module */
   .swagger-ui .opblock {
-    border-radius: 12px !important;
-    margin: 0 0 10px !important;
+    border-radius: 10px !important;
+    margin: 0 0 8px !important;
     box-shadow: none !important;
   }
   .swagger-ui .opblock .opblock-summary {
-    padding: 8px 12px !important;
+    padding: 7px 12px !important;
   }
   .swagger-ui .opblock .opblock-summary-method {
-    border-radius: 8px !important;
-    min-width: 72px !important;
+    border-radius: 7px !important;
+    min-width: 68px !important;
     font-weight: 700 !important;
+    font-size: 12px !important;
   }
   .swagger-ui .btn.authorize {
-    border-color: #5F03FF !important;
-    color: #5F03FF !important;
-    border-radius: 10px !important;
-    font-weight: 700 !important;
+    border-color: #CBD5E1 !important;
+    background: #FFFFFF !important;
+    color: #0F172A !important;
+    border-radius: 9px !important;
+    font-weight: 600 !important;
+    padding: 6px 14px !important;
+  }
+  .swagger-ui .btn.authorize:hover {
+    background: #F8FAFC !important;
+    border-color: #94A3B8 !important;
   }
   .swagger-ui .btn.authorize svg {
-    fill: #5F03FF !important;
+    fill: #16A34A !important;
   }
   .swagger-ui .btn.execute {
-    background-color: #5F03FF !important;
-    border-color: #5F03FF !important;
-    border-radius: 10px !important;
-  }
-  .swagger-ui select {
-    border-radius: 10px !important;
-    border-color: var(--infliq-border) !important;
+    background-color: #0F172A !important;
+    border-color: #0F172A !important;
+    border-radius: 9px !important;
   }
 `;
 
 export const INFLIQ_SWAGGER_JS = `
 (function () {
+  var SEARCH_SVG = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>';
+  var cachedSpec = null;
+  var tagCounts = {};
+  var totalApis = 0;
+
+  function formatServerDropdown() {
+    var options = document.querySelectorAll('.swagger-ui .servers select option');
+    options.forEach(function (opt) {
+      if (opt.value === '/' && opt.textContent !== 'Production') {
+        opt.textContent = 'Production';
+      }
+    });
+  }
+
+  function decorateModuleCards() {
+    formatServerDropdown();
+    var sections = document.querySelectorAll('.opblock-tag-section');
+    sections.forEach(function (sec) {
+      var tagBtn = sec.querySelector('.opblock-tag');
+      if (!tagBtn) return;
+
+      var rawTag = (tagBtn.getAttribute('data-tag') || '').trim();
+      var key = rawTag.toLowerCase();
+
+      // 1. Inject API count pill on each service card
+      var badge = tagBtn.querySelector('.infliq-module-count');
+      if (!badge && typeof tagCounts[key] === 'number') {
+        badge = document.createElement('span');
+        badge.className = 'infliq-module-count';
+        var count = tagCounts[key];
+        badge.textContent = count + (count === 1 ? ' API' : ' APIs');
+        var arrowBtn = tagBtn.querySelector('button.expand-operation');
+        if (arrowBtn) {
+          tagBtn.insertBefore(badge, arrowBtn);
+        } else {
+          tagBtn.appendChild(badge);
+        }
+      }
+
+      // 2. Inject internal search bar inside each expanded service card
+      var isOpen = sec.classList.contains('is-open');
+      var container = sec.querySelector('.no-margin');
+      if (isOpen && container) {
+        if (!container.querySelector('.infliq-module-search-bar')) {
+          var bar = document.createElement('div');
+          bar.className = 'infliq-module-search-bar';
+          bar.innerHTML =
+            '<span class="infliq-module-search-icon">' + SEARCH_SVG + '</span>' +
+            '<input class="infliq-module-search-input" type="search" placeholder="Search inside ' + rawTag.replace(/"/g, '&quot;') + '..." autocomplete="off" />' +
+            '<span class="infliq-module-search-status"></span>';
+
+          var emptyMsg = document.createElement('div');
+          emptyMsg.className = 'infliq-module-empty';
+          emptyMsg.textContent = 'No matching APIs in ' + rawTag + '.';
+
+          var modInput = bar.querySelector('.infliq-module-search-input');
+          var modStatus = bar.querySelector('.infliq-module-search-status');
+          var allCount = typeof tagCounts[key] === 'number' ? tagCounts[key] : container.querySelectorAll('.opblock').length;
+          modStatus.textContent = allCount + (allCount === 1 ? ' API' : ' APIs');
+
+          modInput.addEventListener('click', function (e) { e.stopPropagation(); });
+          modInput.addEventListener('input', function () {
+            var q = (modInput.value || '').trim().toLowerCase();
+            var ops = Array.from(container.querySelectorAll('.opblock'));
+            var visible = 0;
+            ops.forEach(function (op) {
+              var text = (op.textContent || '').toLowerCase();
+              var show = !q || text.indexOf(q) !== -1;
+              op.style.display = show ? '' : 'none';
+              if (show) visible++;
+            });
+            modStatus.textContent = q
+              ? visible + ' / ' + ops.length
+              : ops.length + (ops.length === 1 ? ' API' : ' APIs');
+            emptyMsg.style.display = visible === 0 && q ? 'block' : 'none';
+          });
+
+          container.insertBefore(emptyMsg, container.firstChild);
+          container.insertBefore(bar, container.firstChild);
+        }
+      }
+    });
+  }
+
   function mountInfliqHeader() {
     if (document.getElementById('infliq-docs-header')) return;
     var root = document.getElementById('swagger-ui');
@@ -244,22 +431,24 @@ export const INFLIQ_SWAGGER_JS = `
     header.innerHTML =
       '<div class="infliq-header-inner">' +
         '<div class="infliq-brand">' +
-          '<div class="infliq-logo-badge">IQ</div>' +
+          '<div class="infliq-logo-icon">' +
+            '<img src="/docs/infliq-logo.svg" alt="INFLIQ" />' +
+          '</div>' +
           '<div>' +
             '<div class="infliq-brand-title">INFLIQ API Docs</div>' +
-            '<div class="infliq-brand-sub">Click any module to expand &bull; Live Production Gateway</div>' +
+            '<div class="infliq-brand-sub">Production Gateway &bull; Tap any service to expand</div>' +
           '</div>' +
         '</div>' +
         '<div class="infliq-search-wrap">' +
-          '<span class="infliq-search-icon">&#128269;</span>' +
-          '<input id="infliq-api-search" type="search" placeholder="Search any API (e.g. login, story, viewers, upload, notifications)..." autocomplete="off" />' +
+          '<span class="infliq-search-icon">' + SEARCH_SVG + '</span>' +
+          '<input id="infliq-api-search" type="search" placeholder="Search all APIs (e.g. login, story, viewers, upload, notifications)..." autocomplete="off" />' +
           '<span id="infliq-search-count">Loading...</span>' +
         '</div>' +
       '</div>';
 
     var noResults = document.createElement('div');
     noResults.id = 'infliq-no-results';
-    noResults.innerHTML = 'No API found matching <strong id="infliq-search-term"></strong> &mdash; not implemented yet (ready to build later).';
+    noResults.innerHTML = 'No API found matching <strong id="infliq-search-term"></strong> &mdash; not implemented yet.';
 
     document.body.insertBefore(header, document.body.firstChild);
     root.parentNode.insertBefore(noResults, root.nextSibling);
@@ -268,22 +457,38 @@ export const INFLIQ_SWAGGER_JS = `
     var countBadge = document.getElementById('infliq-search-count');
     var termEl = document.getElementById('infliq-search-term');
 
-    var cachedSpec = null;
     fetch('/docs/openapi.json')
       .then(function (r) { return r.json(); })
       .then(function (spec) {
         cachedSpec = spec;
-        var total = 0;
+        tagCounts = {};
+        totalApis = 0;
         Object.keys(spec.paths || {}).forEach(function (p) {
-          total += Object.keys(spec.paths[p] || {}).length;
+          var methods = spec.paths[p] || {};
+          Object.keys(methods).forEach(function (m) {
+            totalApis++;
+            var op = methods[m] || {};
+            var tags = Array.isArray(op.tags) && op.tags.length ? op.tags : ['System'];
+            tags.forEach(function (t) {
+              var k = String(t).trim().toLowerCase();
+              tagCounts[k] = (tagCounts[k] || 0) + 1;
+            });
+          });
         });
-        countBadge.textContent = total + ' APIs';
+        countBadge.textContent = totalApis + ' APIs';
+        decorateModuleCards();
       })
       .catch(function () {
         countBadge.textContent = 'Ready';
       });
 
-    function runSearch() {
+    // Keep badges, internal module search bars, and Production server label synced as Swagger UI re-renders
+    var observer = new MutationObserver(function () {
+      decorateModuleCards();
+    });
+    observer.observe(root, { childList: true, subtree: true });
+
+    function runGlobalSearch() {
       var q = (input.value || '').trim().toLowerCase();
       var sections = Array.from(document.querySelectorAll('.opblock-tag-section'));
       if (!sections.length) return;
@@ -292,19 +497,16 @@ export const INFLIQ_SWAGGER_JS = `
         noResults.style.display = 'none';
         sections.forEach(function (sec) {
           sec.style.display = '';
+          var modInput = sec.querySelector('.infliq-module-search-input');
+          if (modInput) modInput.value = '';
+          var emptyMsg = sec.querySelector('.infliq-module-empty');
+          if (emptyMsg) emptyMsg.style.display = 'none';
           sec.querySelectorAll('.opblock').forEach(function (op) { op.style.display = ''; });
         });
-        if (cachedSpec) {
-          var total = 0;
-          Object.keys(cachedSpec.paths || {}).forEach(function (p) {
-            total += Object.keys(cachedSpec.paths[p] || {}).length;
-          });
-          countBadge.textContent = total + ' APIs';
-        }
+        countBadge.textContent = totalApis ? totalApis + ' APIs' : 'Ready';
         return;
       }
 
-      // Use OpenAPI spec to know which modules match even when collapsed!
       var matchingTags = {};
       var totalMatches = 0;
       if (cachedSpec && cachedSpec.paths) {
@@ -316,7 +518,7 @@ export const INFLIQ_SWAGGER_JS = `
             var hay = (method + ' ' + path + ' ' + (op.summary || '') + ' ' + tags.join(' ')).toLowerCase();
             if (hay.indexOf(q) !== -1) {
               totalMatches++;
-              tags.forEach(function (t) { matchingTags[t.toLowerCase()] = true; });
+              tags.forEach(function (t) { matchingTags[String(t).trim().toLowerCase()] = true; });
             }
           });
         });
@@ -331,18 +533,16 @@ export const INFLIQ_SWAGGER_JS = `
         if (tagMatches) {
           sec.style.display = '';
           visibleSections++;
-          // Auto-expand collapsed module so matching endpoints are immediately visible
-          var isOpen = sec.classList.contains('is-open');
-          if (!isOpen && tagBtn) {
+          if (!sec.classList.contains('is-open') && tagBtn) {
             tagBtn.click();
           }
-          // Filter individual operations inside the expanded module
           setTimeout(function () {
+            decorateModuleCards();
             sec.querySelectorAll('.opblock').forEach(function (op) {
               var text = (op.textContent || '').toLowerCase();
               op.style.display = text.indexOf(q) !== -1 || tagName.indexOf(q) !== -1 ? '' : 'none';
             });
-          }, 40);
+          }, 50);
         } else {
           sec.style.display = 'none';
         }
@@ -357,7 +557,7 @@ export const INFLIQ_SWAGGER_JS = `
       }
     }
 
-    input.addEventListener('input', runSearch);
+    input.addEventListener('input', runGlobalSearch);
   }
 
   if (document.readyState === 'loading') {

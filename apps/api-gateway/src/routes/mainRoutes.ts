@@ -4,11 +4,14 @@ import swaggerUi from 'swagger-ui-express';
 import { logger, serviceTargets } from '../config';
 import { authRateLimiter, writeRateLimiter } from '../middlewares';
 import { openApiSpec } from '../openapi';
-import { INFLIQ_SWAGGER_CSS, INFLIQ_SWAGGER_JS } from '../swaggerTheme';
+import { INFLIQ_LOGO_SVG, INFLIQ_SWAGGER_CSS, INFLIQ_SWAGGER_JS } from '../swaggerTheme';
 
 const mainRoutes = Router();
 
 mainRoutes.get('/docs/openapi.json', (_req, res) => res.json(openApiSpec));
+mainRoutes.get('/docs/infliq-logo.svg', (_req, res) => {
+  res.type('image/svg+xml').send(INFLIQ_LOGO_SVG);
+});
 mainRoutes.get('/docs/infliq-search.js', (_req, res) => {
   res.type('application/javascript').send(INFLIQ_SWAGGER_JS);
 });
@@ -17,6 +20,7 @@ mainRoutes.use(
   swaggerUi.serve,
   swaggerUi.setup(openApiSpec, {
     customSiteTitle: 'INFLIQ API Docs',
+    customfavIcon: '/docs/infliq-logo.svg',
     customCss: INFLIQ_SWAGGER_CSS,
     customJs: '/docs/infliq-search.js',
     swaggerOptions: {

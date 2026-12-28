@@ -19,7 +19,7 @@ export const openApiSpec = {
     { name: 'System', description: 'Gateway Health Check' },
   ],
   servers: [
-    { url: '/', description: 'Live / Current Server' },
+    { url: '/', description: 'Production' },
     { url: 'http://localhost:3000', description: 'Local Development' },
   ],
   components: {
