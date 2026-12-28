@@ -23,7 +23,7 @@ async function attachMedia(posts: Array<Record<string, unknown>>): Promise<Array
   });
 }
 
-async function hydratePosts(posts: Array<Record<string, unknown>>) {
+async function hydratePosts(posts: Array<Record<string, unknown>>): Promise<Array<Record<string, unknown>>> {
   if (posts.length === 0) return [];
   const authorIds = posts.filter((p) => !p.is_anonymous).map((p) => String(p.author_id));
   const [summaries, withMedia] = await Promise.all([
@@ -108,7 +108,16 @@ export const postController = {
     try {
       const limit = Math.min(Number(req.query.limit || 30), 100);
       const posts = await PostModel.listFiltered({ type: 'story', activeStoriesOnly: true, limit, offset: 0 });
-      res.json({ success: true, stories: await hydratePosts(posts) });
+      const storyIds = posts.map((p: Record<string, unknown>) => String(p.id));
+      const [hydrated, viewerCounts] = await Promise.all([
+        hydratePosts(posts),
+        PostModel.getViewerCountsBatch(storyIds),
+      ]);
+      const stories = hydrated.map((s) => ({
+        ...s,
+        viewersCount: viewerCounts.get(String(s.id)) ?? 0,
+      }));
+      res.json({ success: true, stories });
     } catch (err) {
       next(err);
     }
@@ -219,8 +228,69 @@ export const postController = {
 
   async recordView(req: Request, res: Response, next: NextFunction) {
     try {
-      await PostModel.incrementViews(req.params.id);
-      res.json({ success: true });
+      const postId = req.params.id;
+      const post = await PostModel.findPublishedById(postId);
+      if (!post) throw new HttpError(404, 'Post not found', 'NOT_FOUND');
+
+      const viewerId = req.user?.sub;
+      // Record unique viewer for logged-in users (skip author viewing their own story)
+      if (viewerId && (post.type !== 'story' || String(post.author_id) !== viewerId)) {
+        const { isNewViewer, uniqueViewersCount } = await PostModel.recordViewer(postId, viewerId);
+        const viewsCount = Number(post.views_count || 0) + (isNewViewer ? 1 : 0);
+        res.json({ success: true, viewsCount, viewersCount: uniqueViewersCount });
+        return;
+      }
+
+      if (!viewerId) {
+        await PostModel.incrementViews(postId);
+      }
+      const counts = await PostModel.getViewerCountsBatch([postId]);
+      res.json({
+        success: true,
+        viewsCount: Number(post.views_count || 0) + (viewerId ? 0 : 1),
+        viewersCount: counts.get(postId) ?? 0,
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async listViewers(req: Request, res: Response, next: NextFunction) {
+    try {
+      const postId = req.params.id;
+      const post = await PostModel.findPublishedById(postId);
+      if (!post) throw new HttpError(404, 'Post not found', 'NOT_FOUND');
+
+      // Stories viewers list is private to the story author
+      if (post.type === 'story' && String(post.author_id) !== req.user!.sub) {
+        throw new HttpError(403, 'Only the story author can view the viewers list', 'FORBIDDEN');
+      }
+
+      const limit = Math.min(Number(req.query.limit || 50), 100);
+      const offset = Math.max(Number(req.query.offset || 0), 0);
+      const { totalViewers, rows } = await PostModel.listViewers(postId, limit, offset);
+      const viewerIds = rows.map((r) => String(r.viewer_id));
+      const summaries = await getUserSummaries(redis, viewerIds);
+
+      const viewers = rows.map((r) => {
+        const summary = summaries.get(String(r.viewer_id));
+        return {
+          id: String(r.viewer_id),
+          username: summary?.username || 'user',
+          name: summary?.name || '',
+          avatar: summary?.avatar || null,
+          isVerified: Boolean(summary?.isVerified),
+          viewedAt: r.viewed_at,
+        };
+      });
+
+      res.json({
+        success: true,
+        postId,
+        viewsCount: Number(post.views_count || 0),
+        viewersCount: totalViewers,
+        viewers,
+      });
     } catch (err) {
       next(err);
     }

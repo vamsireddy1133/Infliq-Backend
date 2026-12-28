@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { optionalAuth } from '@infliq/shared';
 import { mainController } from '../controllers/mainController';
 import { authenticate, internalOnly } from '../middlewares';
 
@@ -12,7 +13,8 @@ publicPostRoutes.get('/ghost-notes', mainController.post.listGhostNotes);
 publicPostRoutes.get('/archived', authenticate, mainController.post.listArchived);
 publicPostRoutes.get('/:id', mainController.post.getById);
 publicPostRoutes.patch('/:id', authenticate, mainController.post.update);
-publicPostRoutes.post('/:id/view', mainController.post.recordView);
+publicPostRoutes.post('/:id/view', optionalAuth(), mainController.post.recordView);
+publicPostRoutes.get('/:id/viewers', authenticate, mainController.post.listViewers);
 publicPostRoutes.delete('/:id', authenticate, mainController.post.remove);
 
 export const internalPostRoutes = Router();

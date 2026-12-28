@@ -284,7 +284,8 @@ export const openApiSpec = {
       patch: { tags: ['Posts & Media'], summary: 'Edit post or toggle archive', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
       delete: { tags: ['Posts & Media'], summary: 'Soft delete post', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
     },
-    '/api/posts/{id}/view': { post: { tags: ['Posts & Media'], summary: 'Increment view count (Vision/Shorts/Posts)', responses: { '200': { description: 'OK' } } } },
+    '/api/posts/{id}/view': { post: { tags: ['Posts & Media'], summary: 'Record unique view (Stories/Vision/Shorts/Posts) & return viewsCount + viewersCount', responses: { '200': { description: 'OK' } } } },
+    '/api/posts/{id}/viewers': { get: { tags: ['Posts & Media'], summary: 'List unique viewers & count for a Story/Post (author-only for stories)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
     // Feed Service (Service #5 — Mobile + Web Figma aligned)
     '/api/feed/home': { get: { tags: ['Feed'], summary: 'Personalized Home feed (Redis timeline + MGET)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
     '/api/feed/verified': { get: { tags: ['Feed'], summary: 'Verified tab feed (Redis cached)', responses: { '200': { description: 'OK' } } } },

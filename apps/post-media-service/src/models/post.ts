@@ -109,6 +109,56 @@ export const PostModel = {
     return db('posts').where({ id, status: 'published' }).increment('views_count', 1);
   },
 
+  async recordViewer(postId: string, viewerId: string): Promise<{ isNewViewer: boolean; uniqueViewersCount: number }> {
+    const inserted = await db('post_views')
+      .insert({ post_id: postId, viewer_id: viewerId })
+      .onConflict(['post_id', 'viewer_id'])
+      .ignore()
+      .returning('viewer_id');
+
+    const isNewViewer = inserted.length > 0;
+    if (!isNewViewer) {
+      await db('post_views')
+        .where({ post_id: postId, viewer_id: viewerId })
+        .update({ viewed_at: db.fn.now() });
+    } else {
+      await db('posts').where({ id: postId, status: 'published' }).increment('views_count', 1);
+    }
+
+    const row = await db('post_views').where({ post_id: postId }).count('* as cnt').first();
+    return { isNewViewer, uniqueViewersCount: Number(row?.cnt || 0) };
+  },
+
+  async listViewers(postId: string, limit: number, offset: number) {
+    const [countRow, rows] = await Promise.all([
+      db('post_views').where({ post_id: postId }).count('* as cnt').first(),
+      db('post_views')
+        .select('viewer_id', 'viewed_at')
+        .where({ post_id: postId })
+        .orderBy('viewed_at', 'desc')
+        .limit(limit)
+        .offset(offset),
+    ]);
+    return {
+      totalViewers: Number(countRow?.cnt || 0),
+      rows: rows as Array<{ viewer_id: string; viewed_at: string }>,
+    };
+  },
+
+  async getViewerCountsBatch(postIds: string[]): Promise<Map<string, number>> {
+    const map = new Map<string, number>();
+    if (postIds.length === 0) return map;
+    const rows = await db('post_views')
+      .select('post_id')
+      .count('* as cnt')
+      .whereIn('post_id', postIds)
+      .groupBy('post_id');
+    for (const r of rows as Array<{ post_id: string; cnt: string | number }>) {
+      map.set(String(r.post_id), Number(r.cnt || 0));
+    }
+    return map;
+  },
+
   softDeleteByAuthor(id: string, authorId: string) {
     return db('posts')
       .where({ id, author_id: authorId })
