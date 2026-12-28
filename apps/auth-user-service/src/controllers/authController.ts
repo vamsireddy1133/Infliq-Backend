@@ -15,6 +15,7 @@ import {
 } from '../models/auth';
 import { ProfileModel, toUserSummary } from '../models/profile';
 import { issueOtp, verifyAndConsumeOtp } from '../services/otpService';
+import { verifyFirebasePhoneToken } from '../services/firebaseAuthService';
 import { syncUserSummaryCache } from '../services/userCacheService';
 
 function getClientMeta(req: Request, body?: { deviceName?: string; deviceType?: string }) {
@@ -240,6 +241,86 @@ export const authController = {
         await AuthModel.revokeRefreshTokenByHash(hashToken(refreshToken));
       }
       res.json({ success: true });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async firebaseVerifyPhone(req: Request, res: Response, next: NextFunction) {
+    try {
+      const idToken = String(req.body?.idToken || '').trim();
+      if (!idToken) throw new HttpError(400, 'Missing Firebase idToken', 'BAD_REQUEST');
+
+      const { uid, phoneNumber, email } = await verifyFirebasePhoneToken(idToken);
+      const localDigits = phoneNumber.replace(/^\+91/, '').replace(/\D/g, '');
+
+      // Match either full E.164 (+918309470360) or local 10-digit phone (8309470360)
+      let user =
+        (await AuthModel.findByIdentifier(phoneNumber)) ||
+        (localDigits ? await AuthModel.findByIdentifier(localDigits) : null);
+
+      let isNewUser = false;
+
+      if (user) {
+        if (user.account_status === 'banned' || user.account_status === 'suspended') {
+          throw new HttpError(403, `Account is ${user.account_status}`, 'ACCOUNT_RESTRICTED');
+        }
+        if (!user.phone_verified) {
+          await ProfileModel.updateProfile(user.id, { phone_verified: true });
+          user.phone_verified = true;
+        }
+      } else {
+        const requestedUsername = req.body?.username ? String(req.body.username).trim().toLowerCase() : '';
+        if (!requestedUsername) {
+          res.json({
+            success: true,
+            isNewUser: true,
+            phoneVerified: true,
+            firebaseUid: uid,
+            phone: phoneNumber,
+          });
+          return;
+        }
+        const conflict = await AuthModel.findConflict({ username: requestedUsername });
+        if (conflict) throw new HttpError(409, 'Username is already taken', 'CONFLICT');
+
+        const randomPassHash = await bcrypt.hash(`fb_${uid}_${Date.now()}`, 10);
+        user = await AuthModel.createUser({
+          username: requestedUsername,
+          email: req.body?.email ? String(req.body.email).trim().toLowerCase() : email || null,
+          phone: phoneNumber,
+          password_hash: randomPassHash,
+          name: req.body?.name ? String(req.body.name).trim() : requestedUsername,
+          phone_verified: true,
+          email_verified: Boolean(email),
+        });
+        isNewUser = true;
+      }
+
+      const summary = toUserSummary(user);
+      await syncUserSummaryCache(summary);
+
+      const tokenPayload = { sub: summary.id, username: summary.username, role: user.role as JwtUserPayload['role'] };
+      const accessToken = signAccessToken(tokenPayload);
+      const refreshToken = signRefreshToken(tokenPayload);
+      const meta = getClientMeta(req, req.body);
+
+      const session = await AuthModel.saveSession({
+        userId: summary.id,
+        tokenHash: hashToken(refreshToken),
+        expiresAt: new Date(Date.now() + 30 * 86400 * 1000),
+        ...meta,
+      });
+
+      res.json({
+        success: true,
+        isNewUser,
+        firebaseUid: uid,
+        user: summary,
+        sessionId: session.id,
+        accessToken,
+        refreshToken,
+      });
     } catch (err) {
       next(err);
     }

@@ -14,7 +14,7 @@ app.use(
   createHealthRouter('api-gateway', async () => {
     await redis.ping();
     return true;
-  })
+  }) as unknown as express.RequestHandler
 );
 app.use(mainRoutes);
 

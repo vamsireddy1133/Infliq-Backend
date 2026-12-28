@@ -121,6 +121,7 @@ services:
       JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET}
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN}
       STATIC_OTP_CODE: ${STATIC_OTP_CODE:-123456}
+      FIREBASE_SERVICE_ACCOUNT_B64: ${FIREBASE_SERVICE_ACCOUNT_B64:-}
     depends_on:
       redis:
         condition: service_healthy

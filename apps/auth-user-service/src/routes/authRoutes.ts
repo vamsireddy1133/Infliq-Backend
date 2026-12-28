@@ -7,6 +7,7 @@ const router = Router();
 // Registration & Login (Mobile + Web)
 router.post('/otp/send', mainController.auth.sendOtp);
 router.post('/otp/verify', mainController.auth.verifyOtp);
+router.post('/firebase/verify-phone', mainController.auth.firebaseVerifyPhone);
 router.post('/register', mainController.auth.register);
 router.post('/login', mainController.auth.login);
 router.post('/refresh', mainController.auth.refresh);

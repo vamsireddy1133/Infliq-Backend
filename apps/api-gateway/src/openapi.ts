@@ -65,6 +65,29 @@ export const openApiSpec = {
         responses: { '200': { description: 'Verified' } },
       },
     },
+    '/api/auth/firebase/verify-phone': {
+      post: {
+        tags: ['Auth'],
+        summary: 'Verify Firebase Phone Auth idToken & exchange for INFLIQ JWT',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['idToken'],
+                properties: {
+                  idToken: { type: 'string', example: 'eyJhbGciOiJSUzI1NiIs...' },
+                  username: { type: 'string', example: 'vamsireddy' },
+                  name: { type: 'string', example: 'Vamsi Reddy' },
+                },
+              },
+            },
+          },
+        },
+        responses: { '200': { description: 'Verified & JWT issued' } },
+      },
+    },
     '/api/auth/register': {
       post: {
         tags: ['Auth'],
