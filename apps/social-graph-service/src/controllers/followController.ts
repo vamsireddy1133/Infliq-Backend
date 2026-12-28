@@ -1,6 +1,6 @@
 import type { Request, Response, NextFunction } from 'express';
-import { getUserSummaries, HttpError } from '@infliq/shared';
-import { redis } from '../config';
+import { getUserSummaries, HttpError, KAFKA_TOPICS } from '@infliq/shared';
+import { kafkaProducer, logger, redis } from '../config';
 import { FollowModel } from '../models/follow';
 import { ModerationModel } from '../models/moderation';
 
@@ -15,6 +15,12 @@ export const followController = {
       if (blocked) throw new HttpError(403, 'Cannot follow blocked account', 'BLOCKED');
 
       await FollowModel.follow(followerId, followingId);
+      kafkaProducer
+        .publishEvent(KAFKA_TOPICS.ENGAGEMENT_EVENTS, followingId, 'user.followed', {
+          actorId: followerId,
+          recipientId: followingId,
+        })
+        .catch((err) => logger.warn('Failed to publish user.followed', { error: err instanceof Error ? err.message : String(err) }));
       res.json({ success: true, following: true, targetUserId: followingId });
     } catch (err) {
       next(err);

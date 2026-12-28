@@ -286,6 +286,39 @@ export const openApiSpec = {
     },
     '/api/posts/{id}/view': { post: { tags: ['Posts & Media'], summary: 'Record unique view (Stories/Vision/Shorts/Posts) & return viewsCount + viewersCount', responses: { '200': { description: 'OK' } } } },
     '/api/posts/{id}/viewers': { get: { tags: ['Posts & Media'], summary: 'List unique viewers & count for a Story/Post (author-only for stories)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+
+    // Notifications & Firebase Push (FCM)
+    '/api/notifications': { get: { tags: ['Notifications'], summary: 'List paginated notifications + unreadCount', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+    '/api/notifications/unread-count': { get: { tags: ['Notifications'], summary: 'Get unread notifications badge count', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+    '/api/notifications/read-all': { patch: { tags: ['Notifications'], summary: 'Mark all notifications as read', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+    '/api/notifications/{id}/read': { patch: { tags: ['Notifications'], summary: 'Mark a single notification as read', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+    '/api/notifications/{id}': { delete: { tags: ['Notifications'], summary: 'Delete a notification', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+    '/api/notifications/devices': {
+      post: {
+        tags: ['Notifications'],
+        summary: 'Register Firebase FCM device token (android | ios | web)',
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['token'],
+                properties: {
+                  token: { type: 'string', example: 'fcm_device_token_here' },
+                  platform: { type: 'string', enum: ['android', 'ios', 'web'], example: 'web' },
+                  deviceName: { type: 'string', example: 'Chrome Desktop' },
+                },
+              },
+            },
+          },
+        },
+        responses: { '201': { description: 'Registered' } },
+      },
+      delete: { tags: ['Notifications'], summary: 'Unregister Firebase FCM device token on logout', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Unregistered' } } },
+    },
+    '/api/notifications/test-push': { post: { tags: ['Notifications'], summary: 'Send a test notification + Firebase FCM push to your own devices', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Sent' } } } },
     // Feed Service (Service #5 — Mobile + Web Figma aligned)
     '/api/feed/home': { get: { tags: ['Feed'], summary: 'Personalized Home feed (Redis timeline + MGET)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
     '/api/feed/verified': { get: { tags: ['Feed'], summary: 'Verified tab feed (Redis cached)', responses: { '200': { description: 'OK' } } } },

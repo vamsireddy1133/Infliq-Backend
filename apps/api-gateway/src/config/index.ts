@@ -22,4 +22,5 @@ export const serviceTargets = {
   engagement: process.env.ENGAGEMENT_SERVICE_URL || 'http://localhost:3005',
   admin: process.env.ADMIN_SERVICE_URL || 'http://localhost:3006',
   payments: process.env.PAYMENT_SERVICE_URL || 'http://localhost:3007',
+  notifications: process.env.NOTIFICATIONS_SERVICE_URL || 'http://localhost:3008',
 };

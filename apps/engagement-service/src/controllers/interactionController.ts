@@ -1,6 +1,36 @@
 import type { Request, Response, NextFunction } from 'express';
-import { getUserSummaries, HttpError } from '@infliq/shared';
-import { redis } from '../config';
+import { getUserSummaries, HttpError, KAFKA_TOPICS } from '@infliq/shared';
+import { kafkaProducer, logger, POSTS_SERVICE_URL, redis } from '../config';
+
+async function resolvePostAuthorId(postId: string): Promise<string | null> {
+  const cacheKey = `post:author:${postId}`;
+  try {
+    const cached = await redis.get(cacheKey);
+    if (cached) return cached;
+  } catch {
+    // ignore cache miss
+  }
+  try {
+    const res = await fetch(`${POSTS_SERVICE_URL}/internal/posts/batch`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-internal-token': process.env.INTERNAL_SERVICE_TOKEN || 'dev-internal-token',
+      },
+      body: JSON.stringify({ postIds: [postId] }),
+      signal: AbortSignal.timeout(3000),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { posts?: Array<{ id: string; author_id: string }> };
+    const authorId = data.posts?.[0]?.author_id ? String(data.posts[0].author_id) : null;
+    if (authorId) {
+      await redis.set(cacheKey, authorId, 'EX', 86400).catch(() => {});
+    }
+    return authorId;
+  } catch {
+    return null;
+  }
+}
 import {
   batchMetricsSchema,
   createCommentSchema,
@@ -12,7 +42,21 @@ import {
 export const interactionController = {
   async likePost(req: Request, res: Response, next: NextFunction) {
     try {
-      const likesCount = await InteractionModel.like(req.params.postId, req.user!.sub);
+      const postId = req.params.postId;
+      const actorId = req.user!.sub;
+      const likesCount = await InteractionModel.like(postId, actorId);
+      resolvePostAuthorId(postId)
+        .then((recipientId) => {
+          if (recipientId && recipientId !== actorId) {
+            return kafkaProducer.publishEvent(KAFKA_TOPICS.ENGAGEMENT_EVENTS, recipientId, 'post.liked', {
+              actorId,
+              recipientId,
+              postId,
+            });
+          }
+          return null;
+        })
+        .catch((err) => logger.warn('Failed to publish post.liked', { error: err instanceof Error ? err.message : String(err) }));
       res.json({ success: true, liked: true, likesCount });
     } catch (err) {
       next(err);
@@ -102,9 +146,23 @@ export const interactionController = {
   async addComment(req: Request, res: Response, next: NextFunction) {
     try {
       const { body, parentId } = createCommentSchema.parse(req.body);
+      const postId = req.params.postId;
       const authorId = req.user!.sub;
-      const comment = await InteractionModel.addComment(req.params.postId, authorId, body, parentId);
+      const comment = await InteractionModel.addComment(postId, authorId, body, parentId);
       const summaries = await getUserSummaries(redis, [authorId]);
+      resolvePostAuthorId(postId)
+        .then((recipientId) => {
+          if (recipientId && recipientId !== authorId) {
+            return kafkaProducer.publishEvent(
+              KAFKA_TOPICS.ENGAGEMENT_EVENTS,
+              recipientId,
+              parentId ? 'comment.replied' : 'post.commented',
+              { actorId: authorId, recipientId, postId, preview: body.slice(0, 80) }
+            );
+          }
+          return null;
+        })
+        .catch((err) => logger.warn('Failed to publish comment event', { error: err instanceof Error ? err.message : String(err) }));
       res.status(201).json({ success: true, comment: { ...comment, author: summaries.get(authorId) || null } });
     } catch (err) {
       next(err);

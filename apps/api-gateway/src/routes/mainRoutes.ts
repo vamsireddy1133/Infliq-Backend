@@ -50,6 +50,7 @@ mountProxy('/api/feed', serviceTargets.feed);
 mountProxy('/api/engagement', serviceTargets.engagement);
 mountProxy('/api/admin', serviceTargets.admin);
 mountProxy('/api/payments', serviceTargets.payments);
+mountProxy('/api/notifications', serviceTargets.notifications);
 
 // Phase 2 & 3 route placeholders
 for (const [prefix, phase] of [
