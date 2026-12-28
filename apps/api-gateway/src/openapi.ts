@@ -1,11 +1,23 @@
 export const openApiSpec = {
   openapi: '3.0.3',
   info: {
-    title: 'Infliq API (Phase 1 — Mobile & Web)',
-    version: '2.1.0',
+    title: 'INFLIQ API',
+    version: '2.2.0',
     description:
-      'Single API Gateway for Infliq Phase 1 services. Auth & User Service is aligned with all Mobile & Web Figma screens (Login, Register + OTP, Forgot/Reset Password, Personal Info, Password & Security, Notification Preferences, Language, Accessibility, Verified, and Account Tools).',
+      'Unified Production API Gateway for INFLIQ Mobile & Web. Tap any module below to expand its endpoints, or use the global search bar above to check if an API is available.',
   },
+  tags: [
+    { name: 'Authentication', description: 'Login, Register, Email & Phone OTP, Firebase Phone Verify, Password Reset, Sessions & 2FA' },
+    { name: 'Profile & Settings', description: 'Personal Info, Notification/Language/Accessibility Preferences, Verified Badge & Account Tools' },
+    { name: 'Social Graph & Communities', description: 'Follow/Unfollow, Followers, Requests, Privacy, Block/Mute & Communities' },
+    { name: 'Posts, Stories & Media', description: 'S3 Presigned Uploads, Posts, 24h Stories, Story Viewers, Shorts, Vision & Ghost Notes' },
+    { name: 'Feeds', description: 'Home, Verified, Global Pulse, Ghost Notes, Explore, Shorts & Vision Feeds' },
+    { name: 'Engagement', description: 'Likes, Reactions, Comments, Replies, Saves, Shares, Batch Metrics, Activity & Reports' },
+    { name: 'Notifications & Push', description: 'In-App Notifications Inbox, Unread Counts & Firebase Cloud Messaging (FCM) Device Tokens' },
+    { name: 'Payments', description: 'Easebuzz Payment Orders, Verification, Refunds & Webhooks' },
+    { name: 'Admin', description: 'Admin Authentication, User/Content Moderation & Audit Logs' },
+    { name: 'System', description: 'Gateway Health Check' },
+  ],
   servers: [
     { url: '/', description: 'Live / Current Server' },
     { url: 'http://localhost:3000', description: 'Local Development' },
@@ -16,12 +28,12 @@ export const openApiSpec = {
     },
   },
   paths: {
-    '/health': { get: { summary: 'Gateway health check', responses: { '200': { description: 'OK' } } } },
+    '/health': { get: { tags: ['System'], summary: 'Gateway health check', responses: { '200': { description: 'OK' } } } },
 
     // Auth (Mobile + Web)
     '/api/auth/otp/send': {
       post: {
-        tags: ['Auth'],
+        tags: ['Authentication'],
         summary: 'Send 6-digit OTP (phone or email; staging static OTP: 123456)',
         requestBody: {
           required: true,
@@ -44,7 +56,7 @@ export const openApiSpec = {
     },
     '/api/auth/otp/verify': {
       post: {
-        tags: ['Auth'],
+        tags: ['Authentication'],
         summary: 'Verify 6-digit OTP (staging static OTP: 123456)',
         requestBody: {
           required: true,
@@ -67,7 +79,7 @@ export const openApiSpec = {
     },
     '/api/auth/firebase/verify-phone': {
       post: {
-        tags: ['Auth'],
+        tags: ['Authentication'],
         summary: 'Verify Firebase Phone Auth idToken & exchange for INFLIQ JWT',
         requestBody: {
           required: true,
@@ -90,7 +102,7 @@ export const openApiSpec = {
     },
     '/api/auth/register': {
       post: {
-        tags: ['Auth'],
+        tags: ['Authentication'],
         summary: 'Register new user (otp optional; staging static OTP: 123456)',
         requestBody: {
           required: true,
@@ -116,7 +128,7 @@ export const openApiSpec = {
     },
     '/api/auth/login': {
       post: {
-        tags: ['Auth'],
+        tags: ['Authentication'],
         summary: 'Login with username, email, or mobile + rememberMe',
         requestBody: {
           required: true,
@@ -139,7 +151,7 @@ export const openApiSpec = {
     },
     '/api/auth/refresh': {
       post: {
-        tags: ['Auth'],
+        tags: ['Authentication'],
         summary: 'Rotate refresh token & issue new access token',
         requestBody: {
           required: true,
@@ -156,76 +168,84 @@ export const openApiSpec = {
         responses: { '200': { description: 'OK' } },
       },
     },
-    '/api/auth/logout': { post: { tags: ['Auth'], summary: 'Revoke current refresh token', responses: { '200': { description: 'OK' } } } },
-    '/api/auth/forgot-password': { post: { tags: ['Auth'], summary: 'Send password reset code to email or mobile', responses: { '200': { description: 'Sent' } } } },
-    '/api/auth/reset-password': { post: { tags: ['Auth'], summary: 'Reset password using code & revoke all sessions', responses: { '200': { description: 'Reset' } } } },
-    '/api/auth/change-password': { post: { tags: ['Security'], summary: 'Change password (authenticated)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Updated' } } } },
+    '/api/auth/logout': { post: { tags: ['Authentication'], summary: 'Revoke current refresh token', responses: { '200': { description: 'OK' } } } },
+    '/api/auth/forgot-password': { post: { tags: ['Authentication'], summary: 'Send password reset code to email or mobile', responses: { '200': { description: 'Sent' } } } },
+    '/api/auth/reset-password': { post: { tags: ['Authentication'], summary: 'Reset password using code & revoke all sessions', responses: { '200': { description: 'Reset' } } } },
+    '/api/auth/change-password': { post: { tags: ['Authentication'], summary: 'Change password (authenticated)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Updated' } } } },
     '/api/auth/sessions': {
-      get: { tags: ['Security'], summary: 'List active devices/sessions ("Where you\'re logged in")', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
-      delete: { tags: ['Security'], summary: 'Sign out all other sessions', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
+      get: { tags: ['Authentication'], summary: 'List active devices/sessions ("Where you\'re logged in")', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
+      delete: { tags: ['Authentication'], summary: 'Sign out all other sessions', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
     },
     '/api/auth/sessions/{sessionId}': {
-      delete: { tags: ['Security'], summary: 'Revoke a specific device session', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
+      delete: { tags: ['Authentication'], summary: 'Revoke a specific device session', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
     },
 
     // Profile, Security & Settings (Mobile + Web)
     '/api/users/me': {
-      get: { tags: ['Profile'], summary: 'Get Personal Information (name, username, email, phone, location, bio, avatar)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
-      patch: { tags: ['Profile'], summary: 'Update Personal Information (syncs Redis user:summary)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
+      get: { tags: ['Profile & Settings'], summary: 'Get Personal Information (name, username, email, phone, location, bio, avatar)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
+      patch: { tags: ['Profile & Settings'], summary: 'Update Personal Information (syncs Redis user:summary)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
     },
-    '/api/users/{id}': { get: { tags: ['Profile'], summary: 'Get public user profile', responses: { '200': { description: 'OK' } } } },
+    '/api/users/{id}': { get: { tags: ['Profile & Settings'], summary: 'Get public user profile', responses: { '200': { description: 'OK' } } } },
     '/api/users/me/security': {
-      get: { tags: ['Security'], summary: 'Get 2FA, login alerts, recovery contacts & active sessions', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
-      patch: { tags: ['Security'], summary: 'Toggle 2FA or login alerts', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
+      get: { tags: ['Authentication'], summary: 'Get 2FA, login alerts, recovery contacts & active sessions', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
+      patch: { tags: ['Authentication'], summary: 'Toggle 2FA or login alerts', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
     },
-    '/api/users/me/preferences': { get: { tags: ['Settings'], summary: 'Get Notification, Language & Accessibility preferences', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
-    '/api/users/me/preferences/notifications': { patch: { tags: ['Settings'], summary: 'Update Notification Preferences (7 toggles)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
-    '/api/users/me/preferences/language': { patch: { tags: ['Settings'], summary: 'Update App Language', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
-    '/api/users/me/preferences/accessibility': { patch: { tags: ['Settings'], summary: 'Update Accessibility toggles (contrast, motion, autoplay, captions, image descriptions)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+    '/api/users/me/preferences': { get: { tags: ['Profile & Settings'], summary: 'Get Notification, Language & Accessibility preferences', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+    '/api/users/me/preferences/notifications': { patch: { tags: ['Profile & Settings'], summary: 'Update Notification Preferences (7 toggles)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+    '/api/users/me/preferences/language': { patch: { tags: ['Profile & Settings'], summary: 'Update App Language', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+    '/api/users/me/preferences/accessibility': { patch: { tags: ['Profile & Settings'], summary: 'Update Accessibility toggles (contrast, motion, autoplay, captions, image descriptions)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
     '/api/users/me/verification-request': {
-      get: { tags: ['Verified'], summary: 'Get verification badge eligibility & request status', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
-      post: { tags: ['Verified'], summary: 'Submit Verified badge application', security: [{ bearerAuth: [] }], responses: { '201': { description: 'Created' } } },
+      get: { tags: ['Profile & Settings'], summary: 'Get verification badge eligibility & request status', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
+      post: { tags: ['Profile & Settings'], summary: 'Submit Verified badge application', security: [{ bearerAuth: [] }], responses: { '201': { description: 'Created' } } },
     },
-    '/api/users/me/account-type': { patch: { tags: ['Account Tools'], summary: 'Switch account type (personal | creator | business)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+    '/api/users/me/account-type': { patch: { tags: ['Profile & Settings'], summary: 'Switch account type (personal | creator | business)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
     '/api/users/me/data-export': {
-      post: { tags: ['Account Tools'], summary: 'Request "Download your information" export', security: [{ bearerAuth: [] }], responses: { '202': { description: 'Queued' } } },
-      get: { tags: ['Account Tools'], summary: 'List data export requests', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
+      post: { tags: ['Profile & Settings'], summary: 'Request "Download your information" export', security: [{ bearerAuth: [] }], responses: { '202': { description: 'Queued' } } },
+      get: { tags: ['Profile & Settings'], summary: 'List data export requests', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
     },
-    '/api/users/me/deactivate': { post: { tags: ['Account Tools'], summary: 'Temporarily deactivate account', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Deactivated' } } } },
-    '/api/users/me/delete-request': { post: { tags: ['Account Tools'], summary: 'Schedule permanent account deletion (30-day grace)', security: [{ bearerAuth: [] }], responses: { '202': { description: 'Scheduled' } } } },
+    '/api/users/me/deactivate': { post: { tags: ['Profile & Settings'], summary: 'Temporarily deactivate account', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Deactivated' } } } },
+    '/api/users/me/delete-request': { post: { tags: ['Profile & Settings'], summary: 'Schedule permanent account deletion (30-day grace)', security: [{ bearerAuth: [] }], responses: { '202': { description: 'Scheduled' } } } },
 
     // Social Graph Service (Service #2 — Mobile + Web Figma aligned)
     '/api/social/follow/{targetUserId}': {
-      post: { tags: ['Social Graph'], summary: 'Follow user', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
-      delete: { tags: ['Social Graph'], summary: 'Unfollow user', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
+      post: { tags: ['Social Graph & Communities'], summary: 'Follow user', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
+      delete: { tags: ['Social Graph & Communities'], summary: 'Unfollow user', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
     },
-    '/api/social/followers/{userId}': { get: { tags: ['Social Graph'], summary: 'List followers (Redis MGET hydrated)', responses: { '200': { description: 'OK' } } } },
-    '/api/social/following/{userId}': { get: { tags: ['Social Graph'], summary: 'Following List (Redis MGET hydrated)', responses: { '200': { description: 'OK' } } } },
-    '/api/social/stats/{userId}': { get: { tags: ['Social Graph'], summary: 'Follower & following counts', responses: { '200': { description: 'OK' } } } },
-    '/api/social/requests/{targetUserId}': { post: { tags: ['Social Graph'], summary: 'Send follow/friend request', security: [{ bearerAuth: [] }], responses: { '201': { description: 'Created' } } } },
-    '/api/social/requests/incoming': { get: { tags: ['Social Graph'], summary: 'List incoming follow/friend requests', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
-    '/api/social/requests/outgoing': { get: { tags: ['Social Graph'], summary: 'List outgoing follow/friend requests', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
-    '/api/social/requests/{requestId}/accept': { post: { tags: ['Social Graph'], summary: 'Accept follow/friend request', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
-    '/api/social/requests/{requestId}/reject': { post: { tags: ['Social Graph'], summary: 'Reject follow/friend request', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+    '/api/social/followers/{userId}': { get: { tags: ['Social Graph & Communities'], summary: 'List followers (Redis MGET hydrated)', responses: { '200': { description: 'OK' } } } },
+    '/api/social/following/{userId}': { get: { tags: ['Social Graph & Communities'], summary: 'Following List (Redis MGET hydrated)', responses: { '200': { description: 'OK' } } } },
+    '/api/social/stats/{userId}': { get: { tags: ['Social Graph & Communities'], summary: 'Follower & following counts', responses: { '200': { description: 'OK' } } } },
+    '/api/social/requests/{targetUserId}': { post: { tags: ['Social Graph & Communities'], summary: 'Send follow/friend request', security: [{ bearerAuth: [] }], responses: { '201': { description: 'Created' } } } },
+    '/api/social/requests/incoming': { get: { tags: ['Social Graph & Communities'], summary: 'List incoming follow/friend requests', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+    '/api/social/requests/outgoing': { get: { tags: ['Social Graph & Communities'], summary: 'List outgoing follow/friend requests', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+    '/api/social/requests/{requestId}/accept': { post: { tags: ['Social Graph & Communities'], summary: 'Accept follow/friend request', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+    '/api/social/requests/{requestId}/reject': { post: { tags: ['Social Graph & Communities'], summary: 'Reject follow/friend request', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
     '/api/social/privacy': {
-      get: { tags: ['Social Graph'], summary: 'Get Friends & Social privacy settings', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
-      patch: { tags: ['Social Graph'], summary: 'Update Friends & Social privacy settings', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
+      get: { tags: ['Social Graph & Communities'], summary: 'Get Friends & Social privacy settings', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
+      patch: { tags: ['Social Graph & Communities'], summary: 'Update Friends & Social privacy settings', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
     },
     '/api/social/communities': {
-      post: { tags: ['Communities'], summary: 'Create community/group', security: [{ bearerAuth: [] }], responses: { '201': { description: 'Created' } } },
-      get: { tags: ['Communities'], summary: 'List/discover communities', responses: { '200': { description: 'OK' } } },
+      post: { tags: ['Social Graph & Communities'], summary: 'Create community/group', security: [{ bearerAuth: [] }], responses: { '201': { description: 'Created' } } },
+      get: { tags: ['Social Graph & Communities'], summary: 'List/discover communities', responses: { '200': { description: 'OK' } } },
     },
-    '/api/social/communities/mine': { get: { tags: ['Communities'], summary: 'List joined communities', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
-    '/api/social/communities/{id}/join': { post: { tags: ['Communities'], summary: 'Join community', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
-    '/api/social/communities/{id}/leave': { delete: { tags: ['Communities'], summary: 'Leave community', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
-    '/api/social/communities/{id}/members': { get: { tags: ['Communities'], summary: 'List community members (Redis MGET hydrated)', responses: { '200': { description: 'OK' } } } },
-    '/api/social/blocked': { get: { tags: ['Social Graph'], summary: 'List blocked accounts', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
-    '/api/social/muted': { get: { tags: ['Social Graph'], summary: 'List muted accounts', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+    '/api/social/communities/mine': { get: { tags: ['Social Graph & Communities'], summary: 'List joined communities', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+    '/api/social/communities/{id}/join': { post: { tags: ['Social Graph & Communities'], summary: 'Join community', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+    '/api/social/communities/{id}/leave': { delete: { tags: ['Social Graph & Communities'], summary: 'Leave community', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+    '/api/social/communities/{id}/members': { get: { tags: ['Social Graph & Communities'], summary: 'List community members (Redis MGET hydrated)', responses: { '200': { description: 'OK' } } } },
+    '/api/social/block/{targetUserId}': {
+      post: { tags: ['Social Graph & Communities'], summary: 'Block a user', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Blocked' } } },
+      delete: { tags: ['Social Graph & Communities'], summary: 'Unblock a user', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Unblocked' } } },
+    },
+    '/api/social/blocked': { get: { tags: ['Social Graph & Communities'], summary: 'List blocked accounts', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+    '/api/social/mute/{targetUserId}': {
+      post: { tags: ['Social Graph & Communities'], summary: 'Mute a user', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Muted' } } },
+      delete: { tags: ['Social Graph & Communities'], summary: 'Unmute a user', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Unmuted' } } },
+    },
+    '/api/social/muted': { get: { tags: ['Social Graph & Communities'], summary: 'List muted accounts', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
 
     // Post & Media Service (Service #3 — Mobile + Web Figma aligned)
     '/api/media/presign': {
       post: {
-        tags: ['Posts & Media'],
+        tags: ['Posts, Stories & Media'],
         summary: 'Get direct-to-S3 pre-signed upload URL (image or video)',
         security: [{ bearerAuth: [] }],
         requestBody: {
@@ -247,11 +267,11 @@ export const openApiSpec = {
         responses: { '200': { description: 'OK' } },
       },
     },
-    '/api/media/{mediaId}/complete': { post: { tags: ['Posts & Media'], summary: 'Notify upload complete & enqueue BullMQ worker', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Queued' } } } },
-    '/api/media/{mediaId}': { get: { tags: ['Posts & Media'], summary: 'Get media processing status & CDN URLs', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+    '/api/media/{mediaId}/complete': { post: { tags: ['Posts, Stories & Media'], summary: 'Notify upload complete & enqueue BullMQ worker', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Queued' } } } },
+    '/api/media/{mediaId}': { get: { tags: ['Posts, Stories & Media'], summary: 'Get media processing status & CDN URLs', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
     '/api/posts': {
       post: {
-        tags: ['Posts & Media'],
+        tags: ['Posts, Stories & Media'],
         summary: 'Create post (post | short | story | vision | ghost_note | verified_voice)',
         security: [{ bearerAuth: [] }],
         requestBody: {
@@ -272,30 +292,30 @@ export const openApiSpec = {
         },
         responses: { '201': { description: 'Created' } },
       },
-      get: { tags: ['Posts & Media'], summary: 'List posts with filters (type, feedChannel, communityId, authorId, category)', responses: { '200': { description: 'OK' } } },
+      get: { tags: ['Posts, Stories & Media'], summary: 'List posts with filters (type, feedChannel, communityId, authorId, category)', responses: { '200': { description: 'OK' } } },
     },
-    '/api/posts/stories': { get: { tags: ['Posts & Media'], summary: 'List active 24h stories', responses: { '200': { description: 'OK' } } } },
-    '/api/posts/shorts': { get: { tags: ['Posts & Media'], summary: 'List short vertical videos', responses: { '200': { description: 'OK' } } } },
-    '/api/posts/vision': { get: { tags: ['Posts & Media'], summary: 'List Vision long-form videos', responses: { '200': { description: 'OK' } } } },
-    '/api/posts/ghost-notes': { get: { tags: ['Posts & Media'], summary: 'List Ghost Notes', responses: { '200': { description: 'OK' } } } },
-    '/api/posts/archived': { get: { tags: ['Posts & Media'], summary: 'List archived posts (Tools -> Saved & archived)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+    '/api/posts/stories': { get: { tags: ['Posts, Stories & Media'], summary: 'List active 24h stories', responses: { '200': { description: 'OK' } } } },
+    '/api/posts/shorts': { get: { tags: ['Posts, Stories & Media'], summary: 'List short vertical videos', responses: { '200': { description: 'OK' } } } },
+    '/api/posts/vision': { get: { tags: ['Posts, Stories & Media'], summary: 'List Vision long-form videos', responses: { '200': { description: 'OK' } } } },
+    '/api/posts/ghost-notes': { get: { tags: ['Posts, Stories & Media'], summary: 'List Ghost Notes', responses: { '200': { description: 'OK' } } } },
+    '/api/posts/archived': { get: { tags: ['Posts, Stories & Media'], summary: 'List archived posts (Tools -> Saved & archived)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
     '/api/posts/{id}': {
-      get: { tags: ['Posts & Media'], summary: 'Get post detail with media, author & taggedUsers', responses: { '200': { description: 'OK' } } },
-      patch: { tags: ['Posts & Media'], summary: 'Edit post or toggle archive', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
-      delete: { tags: ['Posts & Media'], summary: 'Soft delete post', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
+      get: { tags: ['Posts, Stories & Media'], summary: 'Get post detail with media, author & taggedUsers', responses: { '200': { description: 'OK' } } },
+      patch: { tags: ['Posts, Stories & Media'], summary: 'Edit post or toggle archive', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
+      delete: { tags: ['Posts, Stories & Media'], summary: 'Soft delete post', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
     },
-    '/api/posts/{id}/view': { post: { tags: ['Posts & Media'], summary: 'Record unique view (Stories/Vision/Shorts/Posts) & return viewsCount + viewersCount', responses: { '200': { description: 'OK' } } } },
-    '/api/posts/{id}/viewers': { get: { tags: ['Posts & Media'], summary: 'List unique viewers & count for a Story/Post (author-only for stories)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+    '/api/posts/{id}/view': { post: { tags: ['Posts, Stories & Media'], summary: 'Record unique view (Stories/Vision/Shorts/Posts) & return viewsCount + viewersCount', responses: { '200': { description: 'OK' } } } },
+    '/api/posts/{id}/viewers': { get: { tags: ['Posts, Stories & Media'], summary: 'List unique viewers & count for a Story/Post (author-only for stories)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
 
     // Notifications & Firebase Push (FCM)
-    '/api/notifications': { get: { tags: ['Notifications'], summary: 'List paginated notifications + unreadCount', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
-    '/api/notifications/unread-count': { get: { tags: ['Notifications'], summary: 'Get unread notifications badge count', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
-    '/api/notifications/read-all': { patch: { tags: ['Notifications'], summary: 'Mark all notifications as read', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
-    '/api/notifications/{id}/read': { patch: { tags: ['Notifications'], summary: 'Mark a single notification as read', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
-    '/api/notifications/{id}': { delete: { tags: ['Notifications'], summary: 'Delete a notification', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+    '/api/notifications': { get: { tags: ['Notifications & Push'], summary: 'List paginated notifications + unreadCount', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+    '/api/notifications/unread-count': { get: { tags: ['Notifications & Push'], summary: 'Get unread notifications badge count', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+    '/api/notifications/read-all': { patch: { tags: ['Notifications & Push'], summary: 'Mark all notifications as read', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+    '/api/notifications/{id}/read': { patch: { tags: ['Notifications & Push'], summary: 'Mark a single notification as read', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+    '/api/notifications/{id}': { delete: { tags: ['Notifications & Push'], summary: 'Delete a notification', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
     '/api/notifications/devices': {
       post: {
-        tags: ['Notifications'],
+        tags: ['Notifications & Push'],
         summary: 'Register Firebase FCM device token (android | ios | web)',
         security: [{ bearerAuth: [] }],
         requestBody: {
@@ -316,17 +336,17 @@ export const openApiSpec = {
         },
         responses: { '201': { description: 'Registered' } },
       },
-      delete: { tags: ['Notifications'], summary: 'Unregister Firebase FCM device token on logout', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Unregistered' } } },
+      delete: { tags: ['Notifications & Push'], summary: 'Unregister Firebase FCM device token on logout', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Unregistered' } } },
     },
-    '/api/notifications/test-push': { post: { tags: ['Notifications'], summary: 'Send a test notification + Firebase FCM push to your own devices', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Sent' } } } },
+    '/api/notifications/test-push': { post: { tags: ['Notifications & Push'], summary: 'Send a test notification + Firebase FCM push to your own devices', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Sent' } } } },
     // Feed Service (Service #5 — Mobile + Web Figma aligned)
-    '/api/feed/home': { get: { tags: ['Feed'], summary: 'Personalized Home feed (Redis timeline + MGET)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
-    '/api/feed/verified': { get: { tags: ['Feed'], summary: 'Verified tab feed (Redis cached)', responses: { '200': { description: 'OK' } } } },
-    '/api/feed/global-pulse': { get: { tags: ['Feed'], summary: 'Global Pulse tab feed (Redis cached)', responses: { '200': { description: 'OK' } } } },
-    '/api/feed/ghost-notes': { get: { tags: ['Feed'], summary: 'Ghost Note tab feed', responses: { '200': { description: 'OK' } } } },
-    '/api/feed/explore': { get: { tags: ['Feed'], summary: 'Explore feed (?tab=all|verified|ghost_note&category=...)', responses: { '200': { description: 'OK' } } } },
-    '/api/feed/shorts': { get: { tags: ['Feed'], summary: 'Shorts vertical feed', responses: { '200': { description: 'OK' } } } },
-    '/api/feed/vision': { get: { tags: ['Feed'], summary: 'Vision long-form video feed (?category=...)', responses: { '200': { description: 'OK' } } } },
+    '/api/feed/home': { get: { tags: ['Feeds'], summary: 'Personalized Home feed (Redis timeline + MGET)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+    '/api/feed/verified': { get: { tags: ['Feeds'], summary: 'Verified tab feed (Redis cached)', responses: { '200': { description: 'OK' } } } },
+    '/api/feed/global-pulse': { get: { tags: ['Feeds'], summary: 'Global Pulse tab feed (Redis cached)', responses: { '200': { description: 'OK' } } } },
+    '/api/feed/ghost-notes': { get: { tags: ['Feeds'], summary: 'Ghost Note tab feed', responses: { '200': { description: 'OK' } } } },
+    '/api/feed/explore': { get: { tags: ['Feeds'], summary: 'Explore feed (?tab=all|verified|ghost_note&category=...)', responses: { '200': { description: 'OK' } } } },
+    '/api/feed/shorts': { get: { tags: ['Feeds'], summary: 'Shorts vertical feed', responses: { '200': { description: 'OK' } } } },
+    '/api/feed/vision': { get: { tags: ['Feeds'], summary: 'Vision long-form video feed (?category=...)', responses: { '200': { description: 'OK' } } } },
 
     // Engagement Service (Service #6 — Mobile + Web Figma aligned)
     '/api/engagement/posts/{postId}/like': {
@@ -347,6 +367,9 @@ export const openApiSpec = {
     '/api/engagement/posts/{postId}/comments': {
       post: { tags: ['Engagement'], summary: 'Add comment or reply (parentId)', security: [{ bearerAuth: [] }], responses: { '201': { description: 'Created' } } },
       get: { tags: ['Engagement'], summary: 'List comments (?sort=top|newest&parentId=...)', responses: { '200': { description: 'OK' } } },
+    },
+    '/api/engagement/comments/{commentId}': {
+      delete: { tags: ['Engagement'], summary: 'Delete a comment or reply', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Deleted' } } },
     },
     '/api/engagement/comments/{commentId}/like': {
       post: { tags: ['Engagement'], summary: 'Like a comment', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },

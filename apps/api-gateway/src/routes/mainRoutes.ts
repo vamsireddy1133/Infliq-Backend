@@ -4,11 +4,29 @@ import swaggerUi from 'swagger-ui-express';
 import { logger, serviceTargets } from '../config';
 import { authRateLimiter, writeRateLimiter } from '../middlewares';
 import { openApiSpec } from '../openapi';
+import { INFLIQ_SWAGGER_CSS, INFLIQ_SWAGGER_JS } from '../swaggerTheme';
 
 const mainRoutes = Router();
 
 mainRoutes.get('/docs/openapi.json', (_req, res) => res.json(openApiSpec));
-mainRoutes.use('/docs', swaggerUi.serve, swaggerUi.setup(openApiSpec));
+mainRoutes.get('/docs/infliq-search.js', (_req, res) => {
+  res.type('application/javascript').send(INFLIQ_SWAGGER_JS);
+});
+mainRoutes.use(
+  '/docs',
+  swaggerUi.serve,
+  swaggerUi.setup(openApiSpec, {
+    customSiteTitle: 'INFLIQ API Docs',
+    customCss: INFLIQ_SWAGGER_CSS,
+    customJs: '/docs/infliq-search.js',
+    swaggerOptions: {
+      docExpansion: 'none',
+      persistAuthorization: true,
+      displayRequestDuration: true,
+      defaultModelsExpandDepth: -1,
+    },
+  })
+);
 
 function mountProxy(prefix: string, target: string) {
   mainRoutes.use(
