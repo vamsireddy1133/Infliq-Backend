@@ -1,8 +1,10 @@
 import { Router } from 'express';
+import { optionalAuth } from '@infliq/shared';
 import { mainController } from '../controllers/mainController';
 import { authenticate, internalOnly } from '../middlewares';
 
 export const publicProfileRoutes = Router();
+publicProfileRoutes.get('/', optionalAuth(), mainController.profile.listPublicUsers);
 publicProfileRoutes.get('/me', authenticate, mainController.profile.getMe);
 publicProfileRoutes.patch('/me', authenticate, mainController.profile.updateMe);
 publicProfileRoutes.get('/search', mainController.profile.searchPublicUsers);

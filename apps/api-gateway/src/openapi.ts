@@ -247,6 +247,20 @@ export const openApiSpec = {
       post: { tags: ['Profile & Settings'], summary: 'Schedule permanent account deletion (30-day grace)', security: [{ bearerAuth: [] }], responses: { '202': { description: 'Scheduled' } } },
       delete: { tags: ['Profile & Settings'], 'x-new': true, summary: 'Cancel scheduled account deletion', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Cancelled' } } },
     },
+    '/api/users': {
+      get: {
+        tags: ['Profile & Settings'],
+        'x-new': true,
+        summary: 'Get all active users (paginated: ?limit=25&offset=0&q=&excludeSelf=true)',
+        parameters: [
+          { name: 'limit', in: 'query', schema: { type: 'integer', example: 25 } },
+          { name: 'offset', in: 'query', schema: { type: 'integer', example: 0 } },
+          { name: 'q', in: 'query', schema: { type: 'string' } },
+          { name: 'excludeSelf', in: 'query', schema: { type: 'boolean', example: true } },
+        ],
+        responses: { '200': { description: 'OK — { total, count, users }' } },
+      },
+    },
     '/api/users/search': { get: { tags: ['Profile & Settings'], 'x-new': true, summary: 'Search active users by username or name (?q=...)', responses: { '200': { description: 'OK' } } } },
     '/api/users/by-username/{username}': { get: { tags: ['Profile & Settings'], 'x-new': true, summary: 'Get public user profile by @username', responses: { '200': { description: 'OK' }, '404': { description: 'Not found' } } } },
 
@@ -258,7 +272,11 @@ export const openApiSpec = {
     '/api/social/followers/{userId}': { get: { tags: ['Social Graph & Communities'], summary: 'List followers (Redis MGET hydrated)', responses: { '200': { description: 'OK' } } } },
     '/api/social/following/{userId}': { get: { tags: ['Social Graph & Communities'], summary: 'Following List (Redis MGET hydrated)', responses: { '200': { description: 'OK' } } } },
     '/api/social/stats/{userId}': { get: { tags: ['Social Graph & Communities'], summary: 'Follower & following counts', responses: { '200': { description: 'OK' } } } },
-    '/api/social/requests/{targetUserId}': { post: { tags: ['Social Graph & Communities'], summary: 'Send follow/friend request', security: [{ bearerAuth: [] }], responses: { '201': { description: 'Created' } } } },
+    '/api/social/requests/{targetUserId}': {
+      post: { tags: ['Social Graph & Communities'], summary: 'Send follow/friend request', security: [{ bearerAuth: [] }], responses: { '201': { description: 'Created' } } },
+      delete: { tags: ['Social Graph & Communities'], 'x-new': true, summary: 'Cancel outgoing pending follow/friend request', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Cancelled' } } },
+    },
+    '/api/social/requests/new': { get: { tags: ['Social Graph & Communities'], 'x-new': true, summary: 'List new pending incoming friend/follow requests + count', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK — { count, requests }' } } } },
     '/api/social/requests/incoming': { get: { tags: ['Social Graph & Communities'], summary: 'List incoming follow/friend requests', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
     '/api/social/requests/outgoing': { get: { tags: ['Social Graph & Communities'], summary: 'List outgoing follow/friend requests', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
     '/api/social/requests/{requestId}/accept': { post: { tags: ['Social Graph & Communities'], summary: 'Accept follow/friend request', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },

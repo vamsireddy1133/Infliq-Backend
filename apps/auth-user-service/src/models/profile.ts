@@ -72,6 +72,32 @@ export const ProfileModel = {
       .limit(limit);
   },
 
+  async listPublicUsers(params: { q?: string; excludeUserId?: string; limit: number; offset: number }) {
+    const base = () => {
+      const query = db('users').where({ account_status: 'active' });
+      if (params.excludeUserId) query.andWhereNot({ id: params.excludeUserId });
+      if (params.q && params.q.trim()) {
+        const pattern = `%${params.q.trim()}%`;
+        query.andWhere((qb) => {
+          qb.whereRaw('LOWER(username) LIKE LOWER(?)', [pattern]).orWhereRaw('LOWER(name) LIKE LOWER(?)', [pattern]);
+        });
+      }
+      return query;
+    };
+
+    const [countRow, rows] = await Promise.all([
+      base().count('* as cnt').first(),
+      base()
+        .select('id', 'username', 'name', 'avatar', 'bio', 'location', 'is_verified', 'is_private', 'account_type', 'account_status', 'created_at')
+        .orderBy('is_verified', 'desc')
+        .orderBy('created_at', 'desc')
+        .limit(params.limit)
+        .offset(params.offset),
+    ]);
+
+    return { total: Number(countRow?.cnt || 0), rows };
+  },
+
   findManyByIds(userIds: string[]) {
     return db('users').whereIn('id', userIds);
   },

@@ -161,6 +161,28 @@ export const profileController = {
     }
   },
 
+  async listPublicUsers(req: Request, res: Response, next: NextFunction) {
+    try {
+      const limit = Math.min(Number(req.query.limit || 25), 100);
+      const offset = Math.max(Number(req.query.offset || 0), 0);
+      const q = req.query.q ? String(req.query.q) : undefined;
+      const excludeSelf = req.query.excludeSelf !== 'false';
+      const excludeUserId = excludeSelf ? req.user?.sub : undefined;
+
+      const { total, rows } = await ProfileModel.listPublicUsers({ q, excludeUserId, limit, offset });
+      const users = (rows as Array<Record<string, unknown>>).map((u) => ({
+        ...toUserSummary(u),
+        bio: u.bio || '',
+        location: u.location || '',
+        accountType: u.account_type || 'personal',
+        createdAt: u.created_at,
+      }));
+      res.json({ success: true, total, count: users.length, users });
+    } catch (err) {
+      next(err);
+    }
+  },
+
   async searchPublicUsers(req: Request, res: Response, next: NextFunction) {
     try {
       const q = String(req.query.q || '').trim();
