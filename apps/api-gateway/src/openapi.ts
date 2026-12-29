@@ -31,6 +31,21 @@ export const openApiSpec = {
     '/health': { get: { tags: ['System'], summary: 'Gateway health check', responses: { '200': { description: 'OK' } } } },
 
     // Auth (Mobile + Web)
+    '/api/auth/check-username': {
+      get: {
+        tags: ['Authentication'],
+        summary: 'Check if a username is valid & available (returns suggestions if taken)',
+        parameters: [
+          {
+            name: 'username',
+            in: 'query',
+            required: true,
+            schema: { type: 'string', example: 'johndoe' },
+          },
+        ],
+        responses: { '200': { description: 'OK — { valid, available, suggestions }' } },
+      },
+    },
     '/api/auth/otp/send': {
       post: {
         tags: ['Authentication'],

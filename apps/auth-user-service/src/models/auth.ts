@@ -69,11 +69,27 @@ export const changePasswordSchema = z
     path: ['confirmPassword'],
   });
 
+export const checkUsernameSchema = z
+  .string()
+  .trim()
+  .min(3, 'Username must be at least 3 characters')
+  .max(40, 'Username must be at most 40 characters')
+  .regex(/^[a-zA-Z0-9._]+$/, 'Only letters, numbers, dots (.) and underscores (_) are allowed');
+
 export function hashToken(raw: string): string {
   return crypto.createHash('sha256').update(raw).digest('hex');
 }
 
 export const AuthModel = {
+  async findExistingUsernames(candidates: string[]): Promise<Set<string>> {
+    const normalized = Array.from(new Set(candidates.map((c) => c.trim().toLowerCase()).filter(Boolean)));
+    if (normalized.length === 0) return new Set();
+    const rows = await db('users')
+      .select(db.raw('LOWER(username) as username'))
+      .whereRaw(`LOWER(username) IN (${normalized.map(() => '?').join(',')})`, normalized);
+    return new Set((rows as Array<{ username: string }>).map((r) => String(r.username).toLowerCase()));
+  },
+
   findConflict(params: { username: string; email?: string; phone?: string }) {
     return db('users')
       .where((qb) => {

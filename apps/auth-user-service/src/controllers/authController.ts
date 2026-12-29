@@ -5,6 +5,7 @@ import { HttpError, signAccessToken, signRefreshToken, type JwtUserPayload } fro
 import { JWT_REFRESH_SECRET } from '../config';
 import {
   AuthModel,
+  checkUsernameSchema,
   forgotPasswordSchema,
   hashToken,
   loginSchema,
@@ -28,6 +29,51 @@ function getClientMeta(req: Request, body?: { deviceName?: string; deviceType?: 
 }
 
 export const authController = {
+  async checkUsername(req: Request, res: Response, next: NextFunction) {
+    try {
+      const raw = String(req.query.username || '').trim();
+      const parsed = checkUsernameSchema.safeParse(raw);
+      if (!parsed.success) {
+        return res.json({
+          success: true,
+          username: raw.toLowerCase(),
+          valid: false,
+          available: false,
+          reason: parsed.error.issues[0]?.message || 'Invalid username format',
+          suggestions: [],
+        });
+      }
+
+      const username = parsed.data.toLowerCase();
+      const base = username.slice(0, 32);
+      const rand2 = Math.floor(10 + Math.random() * 89);
+      const rand3 = Math.floor(100 + Math.random() * 899);
+      const candidates = [
+        username,
+        `${base}_${rand2}`,
+        `${base}.${rand2}`,
+        `${base}${rand3}`,
+        `${base}_official`,
+        `the_${base}`.slice(0, 40),
+      ];
+
+      const taken = await AuthModel.findExistingUsernames(candidates);
+      const available = !taken.has(username);
+      const suggestions = available ? [] : candidates.slice(1).filter((c) => !taken.has(c)).slice(0, 3);
+
+      res.json({
+        success: true,
+        username,
+        valid: true,
+        available,
+        ...(available ? {} : { reason: 'Username is already taken' }),
+        suggestions,
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
+
   async sendOtp(req: Request, res: Response, next: NextFunction) {
     try {
       const { target, purpose } = sendOtpSchema.parse(req.body);

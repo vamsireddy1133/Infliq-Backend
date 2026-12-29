@@ -5,6 +5,7 @@ import { authenticate } from '../middlewares';
 const router = Router();
 
 // Registration & Login (Mobile + Web)
+router.get('/check-username', mainController.auth.checkUsername);
 router.post('/otp/send', mainController.auth.sendOtp);
 router.post('/otp/verify', mainController.auth.verifyOtp);
 router.post('/firebase/verify-phone', mainController.auth.firebaseVerifyPhone);
