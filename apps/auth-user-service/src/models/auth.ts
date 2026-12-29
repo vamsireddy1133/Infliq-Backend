@@ -96,6 +96,8 @@ export const loginSchema = z.object({
   deviceType: z.enum(['web', 'ios', 'android']).default('web'),
 });
 
+export const MAX_ACCOUNTS_PER_CONTACT = 5;
+
 export function normalizePhone(raw: string): string {
   const cleaned = raw.trim().replace(/[\s\-().]/g, '');
   if (!cleaned) return '';
@@ -104,6 +106,31 @@ export function normalizePhone(raw: string): string {
   if (cleaned.startsWith('+')) return cleaned;
   return `+${cleaned}`;
 }
+
+export function looksLikePhone(raw: string): boolean {
+  const trimmed = raw.trim();
+  const digitsOnly = trimmed.replace(/\D/g, '');
+  return digitsOnly.length >= 10 && !trimmed.includes('@') && !/[a-zA-Z]/.test(trimmed);
+}
+
+export function maskContact(target: string): string {
+  const t = target.trim();
+  if (t.includes('@')) {
+    const [local, domain] = t.split('@');
+    const visible = local.length <= 2 ? local[0] || '*' : `${local[0]}***${local[local.length - 1]}`;
+    return `${visible}@${domain}`;
+  }
+  const digits = t.replace(/\D/g, '');
+  if (digits.length >= 4) {
+    return `${t.startsWith('+') ? '+' : ''}******${digits.slice(-4)}`;
+  }
+  return '***';
+}
+
+export const selectAccountSchema = z.object({
+  selectionToken: z.string().min(16).max(128),
+  userId: z.string().uuid(),
+});
 
 export const verify2faLoginSchema = z.object({
   challengeToken: z.string().min(16).max(128),
@@ -117,13 +144,15 @@ export const forgotPasswordSchema = z.object({
 export const resetPasswordSchema = z
   .object({
     identifier: z.string().min(3).max(255),
+    userId: z.string().uuid().optional(),
     code: z.string().min(4).max(8).optional(),
     verificationToken: z.string().min(16).max(128).optional(),
+    firebaseIdToken: z.string().min(20).optional(),
     newPassword: strongPasswordValidator,
     confirmPassword: z.string().min(8).max(128).optional(),
   })
-  .refine((d) => Boolean(d.code || d.verificationToken), {
-    message: 'Verification code or verificationToken is required',
+  .refine((d) => Boolean(d.code || d.verificationToken || d.firebaseIdToken), {
+    message: 'Verification code, verificationToken, or firebaseIdToken is required',
     path: ['code'],
   })
   .refine((d) => !d.confirmPassword || d.newPassword === d.confirmPassword, {
@@ -156,29 +185,47 @@ export const AuthModel = {
     return new Set((rows as Array<{ username: string }>).map((r) => String(r.username).toLowerCase()));
   },
 
-  findConflict(params: { username?: string; email?: string; phone?: string; excludeUserId?: string }) {
-    const normPhone = params.phone ? normalizePhone(params.phone) : undefined;
-    const rawDigits = params.phone ? params.phone.replace(/\D/g, '').slice(-10) : undefined;
+  findByUsername(username: string, excludeUserId?: string) {
     return db('users')
-      .where((qb) => {
-        if (params.username) qb.orWhereRaw('LOWER(username) = LOWER(?)', [params.username]);
-        if (params.email) qb.orWhereRaw('LOWER(email) = LOWER(?)', [params.email]);
-        if (params.phone) {
-          qb.orWhere('phone', params.phone);
-          if (normPhone && normPhone !== params.phone) qb.orWhere('phone', normPhone);
-          if (rawDigits && rawDigits.length === 10) qb.orWhere('phone', rawDigits);
-        }
-      })
+      .whereRaw('LOWER(username) = LOWER(?)', [username.trim()])
       .modify((qb) => {
-        if (params.excludeUserId) qb.andWhereNot({ id: params.excludeUserId });
+        if (excludeUserId) qb.andWhereNot({ id: excludeUserId });
       })
       .first();
   },
 
-  findByIdentifier(identifier: string) {
+  async countByEmail(email: string, excludeUserId?: string): Promise<number> {
+    const row = await db('users')
+      .whereRaw('LOWER(email) = LOWER(?)', [email.trim()])
+      .modify((qb) => {
+        if (excludeUserId) qb.andWhereNot({ id: excludeUserId });
+      })
+      .count('* as cnt')
+      .first();
+    return Number(row?.cnt || 0);
+  },
+
+  async countByPhone(phone: string, excludeUserId?: string): Promise<number> {
+    const normPhone = normalizePhone(phone);
+    const rawDigits = phone.replace(/\D/g, '').slice(-10);
+    const row = await db('users')
+      .where((qb) => {
+        qb.orWhere('phone', phone.trim());
+        if (normPhone && normPhone !== phone.trim()) qb.orWhere('phone', normPhone);
+        if (rawDigits && rawDigits.length === 10) qb.orWhere('phone', rawDigits);
+      })
+      .modify((qb) => {
+        if (excludeUserId) qb.andWhereNot({ id: excludeUserId });
+      })
+      .count('* as cnt')
+      .first();
+    return Number(row?.cnt || 0);
+  },
+
+  findAllByIdentifier(identifier: string) {
     const trimmed = identifier.trim();
     const digitsOnly = trimmed.replace(/\D/g, '');
-    const maybePhone = digitsOnly.length >= 10 && !trimmed.includes('@') && !/[a-zA-Z]/.test(trimmed);
+    const maybePhone = looksLikePhone(trimmed);
     const normPhone = maybePhone ? normalizePhone(trimmed) : null;
     const last10 = maybePhone ? digitsOnly.slice(-10) : null;
     return db('users')
@@ -189,7 +236,32 @@ export const AuthModel = {
         if (normPhone && normPhone !== trimmed) qb.orWhere('phone', normPhone);
         if (last10 && last10 !== trimmed && last10 !== normPhone) qb.orWhere('phone', last10);
       })
-      .first();
+      .orderBy('created_at', 'asc');
+  },
+
+  findAllByContact(contact: string) {
+    const trimmed = contact.trim();
+    const digitsOnly = trimmed.replace(/\D/g, '');
+    const maybePhone = looksLikePhone(trimmed);
+    const normPhone = maybePhone ? normalizePhone(trimmed) : null;
+    const last10 = maybePhone ? digitsOnly.slice(-10) : null;
+    return db('users')
+      .where((qb) => {
+        if (trimmed.includes('@')) {
+          qb.orWhereRaw('LOWER(email) = LOWER(?)', [trimmed]);
+        } else if (maybePhone) {
+          qb.orWhere('phone', trimmed);
+          if (normPhone && normPhone !== trimmed) qb.orWhere('phone', normPhone);
+          if (last10 && last10 !== trimmed && last10 !== normPhone) qb.orWhere('phone', last10);
+        } else {
+          qb.orWhereRaw('LOWER(username) = LOWER(?)', [trimmed]);
+        }
+      })
+      .orderBy('created_at', 'asc');
+  },
+
+  findByIdentifier(identifier: string) {
+    return this.findAllByIdentifier(identifier).first();
   },
 
   async createUser(data: {

@@ -12,6 +12,7 @@ router.post('/otp/verify', mainController.auth.verifyOtp);
 router.post('/firebase/verify-phone', mainController.auth.firebaseVerifyPhone);
 router.post('/register', mainController.auth.register);
 router.post('/login', mainController.auth.login);
+router.post('/login/select-account', mainController.auth.selectAccountLogin);
 router.post('/login/2fa/verify', mainController.auth.verify2faLogin);
 router.post('/2fa/recovery-codes', authenticate, toolsAndSupportController.generate2faRecoveryCodes);
 router.post('/refresh', mainController.auth.refresh);

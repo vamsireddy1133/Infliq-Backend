@@ -2,9 +2,11 @@ import type { Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import { assertUuid, HttpError, revokeAllUserAccessTokens } from '@infliq/shared';
 import { db, redis } from '../config';
-import { AuthModel, normalizePhone } from '../models/auth';
+import { AuthModel, MAX_ACCOUNTS_PER_CONTACT, normalizePhone } from '../models/auth';
 import { ProfileModel, toUserSummary, updateProfileSchema } from '../models/profile';
 import { SettingsModel } from '../models/settings';
+import { verifyAndConsumeOtp } from '../services/otpService';
+import { sendSecurityAlertEmail } from '../services/emailService';
 import { syncUserSummaryCache } from '../services/userCacheService';
 
 export const profileController = {
@@ -69,11 +71,25 @@ export const profileController = {
 
       if (patch.email !== undefined && nextEmail !== current.email) {
         if (nextEmail) {
-          const conflict = await AuthModel.findConflict({ email: nextEmail, excludeUserId: userId });
-          if (conflict) throw new HttpError(409, 'Email is already registered to another account', 'CONFLICT');
+          const emailCount = await AuthModel.countByEmail(nextEmail, userId);
+          if (emailCount >= MAX_ACCOUNTS_PER_CONTACT) {
+            throw new HttpError(
+              409,
+              `Maximum ${MAX_ACCOUNTS_PER_CONTACT} accounts allowed per email address`,
+              'ACCOUNT_LIMIT_REACHED'
+            );
+          }
+          if (!patch.otp && !patch.verificationToken) {
+            throw new HttpError(
+              400,
+              'OTP verification is required to change your email address (call POST /api/auth/otp/send with purpose: "verify_contact")',
+              'OTP_REQUIRED'
+            );
+          }
+          await verifyAndConsumeOtp('verify_contact', nextEmail, patch.otp, patch.verificationToken);
         }
         fields.email = nextEmail;
-        fields.email_verified = false;
+        fields.email_verified = Boolean(nextEmail);
         await db('security_emails')
           .insert({
             user_id: userId,
@@ -82,15 +98,36 @@ export const profileController = {
             recipient: nextEmail || current.email || '',
           })
           .catch(() => {});
+        if (current.email && String(current.email).includes('@')) {
+          void sendSecurityAlertEmail(
+            String(current.email),
+            'Your INFLIQ account email was updated',
+            `The email address for your INFLIQ account @${current.username} was changed.`
+          ).catch(() => {});
+        }
       }
 
       if (patch.phone !== undefined && nextPhone !== current.phone) {
         if (nextPhone) {
-          const conflict = await AuthModel.findConflict({ phone: nextPhone, excludeUserId: userId });
-          if (conflict) throw new HttpError(409, 'Phone number is already registered to another account', 'CONFLICT');
+          const phoneCount = await AuthModel.countByPhone(nextPhone, userId);
+          if (phoneCount >= MAX_ACCOUNTS_PER_CONTACT) {
+            throw new HttpError(
+              409,
+              `Maximum ${MAX_ACCOUNTS_PER_CONTACT} accounts allowed per phone number`,
+              'ACCOUNT_LIMIT_REACHED'
+            );
+          }
+          if (!patch.otp && !patch.verificationToken) {
+            throw new HttpError(
+              400,
+              'OTP verification is required to change your phone number (call POST /api/auth/otp/send with purpose: "verify_contact")',
+              'OTP_REQUIRED'
+            );
+          }
+          await verifyAndConsumeOtp('verify_contact', nextPhone, patch.otp, patch.verificationToken);
         }
         fields.phone = nextPhone;
-        fields.phone_verified = false;
+        fields.phone_verified = Boolean(nextPhone);
       }
 
       if (patch.name !== undefined) fields.name = patch.name;

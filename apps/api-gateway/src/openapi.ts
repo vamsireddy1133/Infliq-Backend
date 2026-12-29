@@ -145,7 +145,7 @@ export const openApiSpec = {
     '/api/auth/login': {
       post: {
         tags: ['Authentication'],
-        summary: 'Login with username, email, or mobile + rememberMe (returns 2FA challenge if enabled)',
+        summary: 'Login with username, email, or mobile + rememberMe (returns accountSelectionRequired if 2+ accounts match, or 2FA challenge if enabled)',
         requestBody: {
           required: true,
           content: {
@@ -157,6 +157,29 @@ export const openApiSpec = {
                   identifier: { type: 'string', example: 'vamsireddy' },
                   password: { type: 'string', example: 'Vamsi@12345' },
                   rememberMe: { type: 'boolean', example: true },
+                },
+              },
+            },
+          },
+        },
+        responses: { '200': { description: 'OK' } },
+      },
+    },
+    '/api/auth/login/select-account': {
+      post: {
+        tags: ['Authentication'],
+        'x-new': true,
+        summary: 'Complete multi-account login by selecting a specific userId using selectionToken',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['selectionToken', 'userId'],
+                properties: {
+                  selectionToken: { type: 'string' },
+                  userId: { type: 'string', format: 'uuid' },
                 },
               },
             },
@@ -209,8 +232,52 @@ export const openApiSpec = {
       },
     },
     '/api/auth/logout': { post: { tags: ['Authentication'], summary: 'Revoke current refresh token', responses: { '200': { description: 'OK' } } } },
-    '/api/auth/forgot-password': { post: { tags: ['Authentication'], summary: 'Send password reset code to email or mobile', responses: { '200': { description: 'Sent' } } } },
-    '/api/auth/reset-password': { post: { tags: ['Authentication'], summary: 'Reset password using code & revoke all sessions', responses: { '200': { description: 'Reset' } } } },
+    '/api/auth/forgot-password': {
+      post: {
+        tags: ['Authentication'],
+        summary: 'Send password reset code (respects entered email/phone or verified contact; 45s cooldown; constant-time async SMTP)',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['identifier'],
+                properties: { identifier: { type: 'string', example: 'vamsireddy' } },
+              },
+            },
+          },
+        },
+        responses: { '200': { description: 'Sent' }, '429': { description: 'OTP Cooldown' } },
+      },
+    },
+    '/api/auth/reset-password': {
+      post: {
+        tags: ['Authentication'],
+        summary: 'Reset password using OTP, verificationToken, or firebaseIdToken (multi-account userId supported; rejects same password)',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['identifier', 'newPassword'],
+                properties: {
+                  identifier: { type: 'string' },
+                  userId: { type: 'string', format: 'uuid', description: 'Required when 2+ accounts share this email/phone' },
+                  code: { type: 'string', example: '123456' },
+                  verificationToken: { type: 'string' },
+                  firebaseIdToken: { type: 'string', description: 'Optional Firebase phone auth token for phone-only reset' },
+                  newPassword: { type: 'string', example: 'NewPass@12345' },
+                  confirmPassword: { type: 'string', example: 'NewPass@12345' },
+                },
+              },
+            },
+          },
+        },
+        responses: { '200': { description: 'Reset' } },
+      },
+    },
     '/api/auth/change-password': { post: { tags: ['Authentication'], summary: 'Change password (authenticated)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Updated' } } } },
     '/api/auth/sessions': {
       get: { tags: ['Authentication'], summary: 'List active devices/sessions ("Where you\'re logged in")', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },

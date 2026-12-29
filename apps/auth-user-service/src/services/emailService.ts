@@ -86,3 +86,27 @@ export async function sendOtpEmail(to: string, purpose: OtpPurpose, code: string
   logger.info('OTP email sent via SMTP', { to, purpose });
   return true;
 }
+
+export async function sendSecurityAlertEmail(to: string, subject: string, bodyText: string): Promise<boolean> {
+  const tx = getTransporter();
+  if (!tx) {
+    logger.info('SMTP not configured; skipping security alert email', { to, subject });
+    return false;
+  }
+
+  const from = process.env.EMAIL_FROM?.trim() || `INFLIQ Security <${process.env.SMTP_USER!.trim()}>`;
+  const html = `
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 480px; margin: 0 auto; padding: 28px; background: #ffffff; border: 1px solid #e5e7eb; border-radius: 16px;">
+      <div style="text-align: center; margin-bottom: 18px;">
+        <span style="display: inline-block; padding: 8px 18px; border-radius: 999px; background: linear-gradient(135deg, #13197D, #5F03FF); color: #ffffff; font-weight: 700; font-size: 16px; letter-spacing: 1px;">INFLIQ</span>
+      </div>
+      <h2 style="margin: 0 0 10px; color: #111827; font-size: 18px;">${subject}</h2>
+      <p style="margin: 0 0 16px; color: #4b5563; font-size: 14px; line-height: 1.6;">${bodyText}</p>
+      <p style="margin: 0; color: #6b7280; font-size: 12px;">If you did not make this change, reset your password immediately and review your active sessions.</p>
+    </div>
+  `;
+
+  await tx.sendMail({ from, to, subject, text: bodyText, html });
+  logger.info('Security alert email sent via SMTP', { to, subject });
+  return true;
+}

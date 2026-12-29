@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import { HttpError } from '@infliq/shared';
 import { logger, redis } from '../config';
+import { looksLikePhone, normalizePhone } from '../models/auth';
 import { isSmtpConfigured, sendOtpEmail } from './emailService';
 
 export type OtpPurpose = 'register' | 'reset_password' | 'login' | 'verify_contact';
@@ -10,42 +11,79 @@ const VERIFIED_TOKEN_TTL_SECONDS = 600; // 10 minutes
 const OTP_COOLDOWN_SECONDS = 45;
 const MAX_OTP_ATTEMPTS = 5;
 
-function normalizeTarget(target: string): string {
-  return target.trim().toLowerCase();
+export function normalizeOtpTarget(target: string): string {
+  const trimmed = target.trim();
+  if (looksLikePhone(trimmed)) {
+    return normalizePhone(trimmed).toLowerCase();
+  }
+  return trimmed.toLowerCase();
 }
 
 function otpKey(purpose: OtpPurpose, target: string): string {
-  return `otp:${purpose}:${normalizeTarget(target)}`;
+  return `otp:${purpose}:${normalizeOtpTarget(target)}`;
 }
 
 function otpAttemptsKey(purpose: OtpPurpose, target: string): string {
-  return `otp:attempts:${purpose}:${normalizeTarget(target)}`;
+  return `otp:attempts:${purpose}:${normalizeOtpTarget(target)}`;
 }
 
 function verifiedCodeKey(purpose: OtpPurpose, target: string): string {
-  return `otp:verified-code:${purpose}:${normalizeTarget(target)}`;
+  return `otp:verified-code:${purpose}:${normalizeOtpTarget(target)}`;
 }
 
 function verifiedTokenKey(purpose: OtpPurpose, target: string, token: string): string {
-  return `otp:verified-token:${purpose}:${normalizeTarget(target)}:${token}`;
+  return `otp:verified-token:${purpose}:${normalizeOtpTarget(target)}:${token}`;
 }
 
 function cooldownKey(purpose: OtpPurpose, target: string): string {
-  return `otp:cooldown:${purpose}:${normalizeTarget(target)}`;
+  return `otp:cooldown:${purpose}:${normalizeOtpTarget(target)}`;
+}
+
+function aliasKey(purpose: OtpPurpose, alias: string): string {
+  return `otp:alias:${purpose}:${normalizeOtpTarget(alias)}`;
 }
 
 function hashOtp(code: string): string {
   return crypto.createHash('sha256').update(code).digest('hex');
 }
 
-export async function issueOtp(purpose: OtpPurpose, target: string): Promise<{ expiresInSeconds: number; devCode?: string }> {
-  const norm = normalizeTarget(target);
-  const inCooldown = await redis.get(cooldownKey(purpose, norm));
-  if (inCooldown) {
-    throw new HttpError(429, 'Please wait before requesting another code', 'OTP_COOLDOWN');
+export async function setOtpAlias(purpose: OtpPurpose, alias: string, canonicalTarget: string): Promise<void> {
+  const normAlias = normalizeOtpTarget(alias);
+  const normCanonical = normalizeOtpTarget(canonicalTarget);
+  if (!normAlias || !normCanonical || normAlias === normCanonical) return;
+  await redis.set(aliasKey(purpose, normAlias), normCanonical, 'EX', VERIFIED_TOKEN_TTL_SECONDS);
+}
+
+export async function resolveOtpTarget(purpose: OtpPurpose, targetOrAlias: string): Promise<string> {
+  const norm = normalizeOtpTarget(targetOrAlias);
+  const mapped = await redis.get(aliasKey(purpose, norm)).catch(() => null);
+  return mapped || norm;
+}
+
+export async function checkAndSetCooldown(purpose: OtpPurpose, keyIdentifier: string): Promise<void> {
+  const cKey = cooldownKey(purpose, keyIdentifier);
+  const ttl = await redis.ttl(cKey).catch(() => -2);
+  if (ttl > 0) {
+    throw new HttpError(429, `Please wait ${ttl}s before requesting another code`, 'OTP_COOLDOWN');
+  }
+  await redis.set(cKey, '1', 'EX', OTP_COOLDOWN_SECONDS);
+}
+
+export async function issueOtp(
+  purpose: OtpPurpose,
+  target: string,
+  options?: { asyncEmail?: boolean; skipCooldown?: boolean }
+): Promise<{ expiresInSeconds: number; canonicalTarget: string; channel: 'email' | 'phone'; devCode?: string }> {
+  const norm = normalizeOtpTarget(target);
+  if (!options?.skipCooldown) {
+    const ttl = await redis.ttl(cooldownKey(purpose, norm)).catch(() => -2);
+    if (ttl > 0) {
+      throw new HttpError(429, `Please wait ${ttl}s before requesting another code`, 'OTP_COOLDOWN');
+    }
   }
 
   const isEmailTarget = norm.includes('@');
+  const channel: 'email' | 'phone' = isEmailTarget ? 'email' : 'phone';
   const smtpReady = isEmailTarget && isSmtpConfigured();
   const staticOtp = process.env.STATIC_OTP_CODE?.trim();
   const code = smtpReady ? String(crypto.randomInt(100000, 999999)) : staticOtp || String(crypto.randomInt(100000, 999999));
@@ -55,33 +93,51 @@ export async function issueOtp(purpose: OtpPurpose, target: string): Promise<{ e
   await redis.set(cooldownKey(purpose, norm), '1', 'EX', OTP_COOLDOWN_SECONDS);
 
   if (smtpReady) {
-    try {
-      await sendOtpEmail(norm, purpose, code);
-    } catch (err) {
-      logger.error('Failed to send OTP email via SMTP', {
-        target: norm,
-        purpose,
-        error: err instanceof Error ? err.message : String(err),
+    if (options?.asyncEmail) {
+      // Constant-time non-blocking dispatch prevents timing side-channel on forgot-password
+      void sendOtpEmail(norm, purpose, code).catch((err) => {
+        logger.error('Async OTP email delivery failed via SMTP', {
+          target: norm,
+          purpose,
+          error: err instanceof Error ? err.message : String(err),
+        });
       });
-      throw new HttpError(502, 'Failed to send verification email. Please try again.', 'EMAIL_DELIVERY_FAILED');
+    } else {
+      try {
+        await sendOtpEmail(norm, purpose, code);
+      } catch (err) {
+        logger.error('Failed to send OTP email via SMTP', {
+          target: norm,
+          purpose,
+          error: err instanceof Error ? err.message : String(err),
+        });
+        throw new HttpError(502, 'Failed to send verification email. Please try again.', 'EMAIL_DELIVERY_FAILED');
+      }
     }
   } else {
-    logger.info('OTP issued', { purpose, target: norm });
+    logger.info('OTP issued', { purpose, channel, target: norm });
   }
 
   return {
     expiresInSeconds: OTP_TTL_SECONDS,
+    canonicalTarget: norm,
+    channel,
     ...(process.env.NODE_ENV !== 'production' && !smtpReady ? { devCode: code } : {}),
   };
 }
 
 /**
  * Verifies an OTP without breaking multi-step flows (/otp/verify -> /register or /reset-password):
+ * - Resolves alias targets (e.g. username or phone entered in forgot-password -> canonical OTP target).
  * - Uses atomic Redis INCR on attempts to prevent brute-force races.
  * - Issues a short-lived verificationToken AND stores a 10m verified-code proof so step 3 can pass either.
  */
-export async function verifyOtpStep(purpose: OtpPurpose, target: string, code: string): Promise<{ verificationToken: string }> {
-  const norm = normalizeTarget(target);
+export async function verifyOtpStep(
+  purpose: OtpPurpose,
+  target: string,
+  code: string
+): Promise<{ verificationToken: string; canonicalTarget: string; expiresInSeconds: number }> {
+  const norm = await resolveOtpTarget(purpose, target);
   const key = otpKey(purpose, norm);
   const attKey = otpAttemptsKey(purpose, norm);
   const storedHash = await redis.get(key);
@@ -105,27 +161,28 @@ export async function verifyOtpStep(purpose: OtpPurpose, target: string, code: s
   await redis.set(verifiedCodeKey(purpose, norm), candidateHash, 'EX', VERIFIED_TOKEN_TTL_SECONDS);
   await redis.set(verifiedTokenKey(purpose, norm, verificationToken), '1', 'EX', VERIFIED_TOKEN_TTL_SECONDS);
   await redis.set(`otp:verified-ptr:${purpose}:${norm}`, verificationToken, 'EX', VERIFIED_TOKEN_TTL_SECONDS);
-  return { verificationToken };
+  return { verificationToken, canonicalTarget: norm, expiresInSeconds: VERIFIED_TOKEN_TTL_SECONDS };
 }
 
 /**
- * Final consumption on /register, /reset-password, or /login/2fa/verify.
- * Accepts either a fresh OTP code, a code previously verified via /otp/verify, or a verificationToken.
+ * Final consumption on /register, /reset-password, /users/me contact change, or /login/2fa/verify.
+ * Resolves aliases and accepts a fresh OTP code, a pre-verified code, or a verificationToken.
  */
 export async function verifyAndConsumeOtp(
   purpose: OtpPurpose,
   target: string,
   code?: string,
   verificationToken?: string
-): Promise<void> {
-  const norm = normalizeTarget(target);
+): Promise<string> {
+  const norm = await resolveOtpTarget(purpose, target);
 
   if (verificationToken) {
     const vKey = verifiedTokenKey(purpose, norm, verificationToken.trim());
     const ok = await redis.get(vKey);
     if (ok) {
-      await redis.del(vKey, verifiedCodeKey(purpose, norm));
-      return;
+      const ptrKey = `otp:verified-ptr:${purpose}:${norm}`;
+      await redis.del(vKey, verifiedCodeKey(purpose, norm), ptrKey);
+      return norm;
     }
     throw new HttpError(400, 'Verification token expired or invalid', 'OTP_INVALID');
   }
@@ -145,7 +202,7 @@ export async function verifyAndConsumeOtp(
     const keysToDel = [vCodeKey, ptrKey];
     if (linkedToken) keysToDel.push(verifiedTokenKey(purpose, norm, linkedToken));
     await redis.del(...keysToDel);
-    return;
+    return norm;
   }
 
   // 2. Otherwise verify against active OTP with atomic attempt increment
@@ -167,4 +224,5 @@ export async function verifyAndConsumeOtp(
   }
 
   await redis.del(key, attKey);
+  return norm;
 }

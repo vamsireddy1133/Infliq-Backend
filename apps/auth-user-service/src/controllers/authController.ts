@@ -13,23 +13,34 @@ import {
   verifyAccessToken,
   type JwtUserPayload,
 } from '@infliq/shared';
-import { db, redis } from '../config';
+import { db, logger, redis } from '../config';
 import {
   AuthModel,
   checkUsernameSchema,
   forgotPasswordSchema,
   hashToken,
   loginSchema,
+  looksLikePhone,
+  maskContact,
+  MAX_ACCOUNTS_PER_CONTACT,
   normalizePhone,
   registerSchema,
   resetPasswordSchema,
+  selectAccountSchema,
   sendOtpSchema,
   usernameValidator,
   verify2faLoginSchema,
   verifyOtpSchema,
 } from '../models/auth';
 import { ProfileModel, toUserSummary } from '../models/profile';
-import { issueOtp, verifyAndConsumeOtp, verifyOtpStep } from '../services/otpService';
+import {
+  checkAndSetCooldown,
+  issueOtp,
+  setOtpAlias,
+  verifyAndConsumeOtp,
+  verifyOtpStep,
+} from '../services/otpService';
+import { sendSecurityAlertEmail } from '../services/emailService';
 import { verifyFirebasePhoneToken } from '../services/firebaseAuthService';
 import { syncUserSummaryCache } from '../services/userCacheService';
 import { z } from 'zod';
@@ -41,6 +52,31 @@ function getClientMeta(req: Request, body?: { deviceName?: string; deviceType?: 
     ipAddress: String(req.ip || req.socket.remoteAddress || '').slice(0, 64),
     userAgent: String(req.headers['user-agent'] || '').slice(0, 400),
   };
+}
+
+function toAccountPickerItem(u: Record<string, unknown>) {
+  return {
+    id: String(u.id),
+    username: String(u.username),
+    name: String(u.name || ''),
+    avatar: u.avatar ? String(u.avatar) : null,
+    isVerified: Boolean(u.is_verified) && u.show_verified_badge !== false,
+  };
+}
+
+function pickRecoveryTarget(user: Record<string, unknown>, inputIdentifier: string): string | null {
+  const trimmed = inputIdentifier.trim();
+  const userEmail = user.email ? String(user.email).trim().toLowerCase() : null;
+  const userPhone = user.phone ? normalizePhone(String(user.phone)) : null;
+
+  // Respect the channel the user explicitly entered
+  if (looksLikePhone(trimmed) && userPhone) return userPhone;
+  if (trimmed.includes('@') && userEmail) return userEmail;
+
+  // Otherwise (username), prefer verified contact channel first
+  if (userEmail && user.email_verified) return userEmail;
+  if (userPhone && user.phone_verified) return userPhone;
+  return userEmail || userPhone || null;
 }
 
 async function issueSessionAndTokens(
@@ -73,11 +109,26 @@ async function issueSessionAndTokens(
 // Constant-time dummy bcrypt hash so missing-user login checks take identical time
 const DUMMY_BCRYPT_HASH = '$2a$12$C6UzMDM.H6dfI/f/IKxGhu6fO1a8nG0q7Y/e0p5.6b5g6/h5i6j7K';
 
-async function recordSecurityEmailEvent(userId: string, eventType: string, subject: string, recipient: string | null) {
+async function recordSecurityEmailEvent(
+  userId: string,
+  eventType: string,
+  subject: string,
+  recipient: string | null,
+  alertBody?: string
+) {
   if (!recipient) return;
   await db('security_emails')
     .insert({ user_id: userId, event_type: eventType, subject, recipient })
     .catch(() => {});
+  if (alertBody && recipient.includes('@')) {
+    void sendSecurityAlertEmail(recipient, subject, alertBody).catch((err) => {
+      logger.warn('Failed to send security alert email', {
+        userId,
+        eventType,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    });
+  }
 }
 
 async function restoreIfPendingOrDeactivated(user: Record<string, unknown>) {
@@ -91,6 +142,67 @@ async function restoreIfPendingOrDeactivated(user: Record<string, unknown>) {
     }
     user.account_status = 'active';
   }
+}
+
+async function completeUserLogin(
+  user: Record<string, unknown>,
+  rememberMe: boolean,
+  meta: { deviceName: string; deviceType: string; ipAddress: string; userAgent: string },
+  res: Response,
+  extra: Record<string, unknown> = {}
+) {
+  if (user.account_status === 'banned' || user.account_status === 'suspended') {
+    throw new HttpError(403, `Account is ${user.account_status}`, 'ACCOUNT_RESTRICTED');
+  }
+
+  const wasPendingDeletion = user.account_status === 'pending_deletion';
+  await restoreIfPendingOrDeactivated(user);
+
+  // Enforce 2FA challenge instead of issuing active tokens when two_factor_enabled is true
+  if (user.two_factor_enabled) {
+    const target = pickRecoveryTarget(user, String(user.username || ''));
+    if (!target) {
+      throw new HttpError(400, 'No verified recovery email or phone available for 2FA', 'MFA_TARGET_MISSING');
+    }
+    await issueOtp('login', target);
+    const challengeToken = crypto.randomBytes(24).toString('hex');
+    await redis.set(
+      `mfa:challenge:${challengeToken}`,
+      JSON.stringify({ userId: String(user.id), target, rememberMe, meta }),
+      'EX',
+      300
+    );
+    res.json({
+      success: true,
+      ...extra,
+      twoFactorRequired: true,
+      challengeToken,
+      targetHint: target.includes('@') ? 'email' : 'phone',
+      maskedTarget: maskContact(target),
+      message: 'Two-factor verification code sent (or enter a 2FA recovery code)',
+    });
+    return;
+  }
+
+  const issued = await issueSessionAndTokens(user, rememberMe, meta);
+  if (user.login_alerts_enabled) {
+    void recordSecurityEmailEvent(
+      String(user.id),
+      'login_alert',
+      `New sign-in from ${meta.deviceName}`,
+      (user.email as string) || (user.phone as string) || null
+    );
+  }
+  res.json({
+    success: true,
+    ...extra,
+    user: issued.summary,
+    sessionId: issued.sessionId,
+    twoFactorRequired: false,
+    ...(wasPendingDeletion ? { restoredFromPendingDeletion: true } : {}),
+    accessToken: issued.accessToken,
+    refreshToken: issued.refreshToken,
+  });
 }
 
 export const authController = {
@@ -149,7 +261,14 @@ export const authController = {
     try {
       const { target, purpose } = sendOtpSchema.parse(req.body);
       const result = await issueOtp(purpose, target);
-      res.json({ success: true, message: 'Verification code sent', ...result });
+      res.json({
+        success: true,
+        message: 'Verification code sent',
+        channel: result.channel,
+        maskedTarget: maskContact(result.canonicalTarget),
+        expiresInSeconds: result.expiresInSeconds,
+        ...(result.devCode ? { devCode: result.devCode } : {}),
+      });
     } catch (err) {
       next(err);
     }
@@ -158,8 +277,23 @@ export const authController = {
   async verifyOtp(req: Request, res: Response, next: NextFunction) {
     try {
       const { target, purpose, code } = verifyOtpSchema.parse(req.body);
-      const { verificationToken } = await verifyOtpStep(purpose, target, code);
-      res.json({ success: true, verified: true, verificationToken });
+      const { verificationToken, canonicalTarget, expiresInSeconds } = await verifyOtpStep(purpose, target, code);
+
+      // SECURITY GUARD: Only return linked accounts AFTER OTP verification succeeds
+      let accounts: Array<ReturnType<typeof toAccountPickerItem>> | undefined;
+      if (purpose === 'reset_password') {
+        const linked = (await AuthModel.findAllByContact(canonicalTarget)) as Array<Record<string, unknown>>;
+        const active = linked.filter((u) => u.account_status !== 'banned' && u.account_status !== 'suspended');
+        accounts = active.map(toAccountPickerItem);
+      }
+
+      res.json({
+        success: true,
+        verified: true,
+        verificationToken,
+        expiresInSeconds,
+        ...(accounts ? { accounts } : {}),
+      });
     } catch (err) {
       next(err);
     }
@@ -173,22 +307,39 @@ export const authController = {
       const normalizedPhone = rawPhone ? normalizePhone(rawPhone) : undefined;
       const normalizedUsername = data.username.trim().toLowerCase();
 
-      const existing = await AuthModel.findConflict({
-        username: normalizedUsername,
-        email: normalizedEmail,
-        phone: normalizedPhone,
-      });
-      if (existing) {
-        throw new HttpError(409, 'Username, email, or mobile number is already registered', 'CONFLICT');
+      // Multi-account rule: username is globally unique; email & phone allow up to 5 accounts each
+      const usernameTaken = await AuthModel.findByUsername(normalizedUsername);
+      if (usernameTaken) {
+        throw new HttpError(409, 'Username is already taken', 'CONFLICT');
+      }
+      if (normalizedEmail) {
+        const emailCount = await AuthModel.countByEmail(normalizedEmail);
+        if (emailCount >= MAX_ACCOUNTS_PER_CONTACT) {
+          throw new HttpError(
+            409,
+            `Maximum ${MAX_ACCOUNTS_PER_CONTACT} accounts allowed per email address`,
+            'ACCOUNT_LIMIT_REACHED'
+          );
+        }
+      }
+      if (normalizedPhone) {
+        const phoneCount = await AuthModel.countByPhone(normalizedPhone);
+        if (phoneCount >= MAX_ACCOUNTS_PER_CONTACT) {
+          throw new HttpError(
+            409,
+            `Maximum ${MAX_ACCOUNTS_PER_CONTACT} accounts allowed per phone number`,
+            'ACCOUNT_LIMIT_REACHED'
+          );
+        }
       }
 
-      // Accept OTP verified against either raw phone input or normalized E.164 phone
-      const otpTarget = rawPhone || normalizedEmail!;
+      // Accept OTP verified against either raw phone input, normalized E.164 phone, or email
+      const otpTarget = normalizedPhone || normalizedEmail!;
       try {
         await verifyAndConsumeOtp('register', otpTarget, data.otp, data.verificationToken);
       } catch (err) {
-        if (normalizedPhone && normalizedPhone !== otpTarget) {
-          await verifyAndConsumeOtp('register', normalizedPhone, data.otp, data.verificationToken);
+        if (normalizedEmail && normalizedPhone && normalizedEmail !== otpTarget) {
+          await verifyAndConsumeOtp('register', normalizedEmail, data.otp, data.verificationToken);
         } else {
           throw err;
         }
@@ -231,67 +382,93 @@ export const authController = {
         throw new HttpError(429, 'Too many failed login attempts. Please try again in 15 minutes.', 'ACCOUNT_LOCKED');
       }
 
-      const user = await AuthModel.findByIdentifier(data.identifier);
-      // Constant-time bcrypt compare even when user is not found (prevents timing oracle)
-      const hashToCheck = user?.password_hash || DUMMY_BCRYPT_HASH;
-      const passwordMatches = await bcrypt.compare(data.password, hashToCheck);
-      if (!user || !passwordMatches) {
+      const candidates = (await AuthModel.findAllByIdentifier(data.identifier)) as Array<Record<string, unknown>>;
+      if (candidates.length === 0) {
+        // Constant-time dummy bcrypt prevents timing oracle for unknown accounts
+        await bcrypt.compare(data.password, DUMMY_BCRYPT_HASH);
+        const nextFails = await redis.incr(failKey).catch(() => 1);
+        if (nextFails === 1) await redis.expire(failKey, 900).catch(() => {});
+        throw new HttpError(401, 'Invalid credentials', 'INVALID_CREDENTIALS');
+      }
+
+      const matched: Array<Record<string, unknown>> = [];
+      for (const candidate of candidates) {
+        const ok = await bcrypt.compare(data.password, String(candidate.password_hash || DUMMY_BCRYPT_HASH));
+        if (ok) matched.push(candidate);
+      }
+
+      if (matched.length === 0) {
         const nextFails = await redis.incr(failKey).catch(() => 1);
         if (nextFails === 1) await redis.expire(failKey, 900).catch(() => {});
         throw new HttpError(401, 'Invalid credentials', 'INVALID_CREDENTIALS');
       }
       await redis.del(failKey).catch(() => {});
 
-      if (user.account_status === 'banned' || user.account_status === 'suspended') {
-        throw new HttpError(403, `Account is ${user.account_status}`, 'ACCOUNT_RESTRICTED');
-      }
-
-      const wasPendingDeletion = user.account_status === 'pending_deletion';
-      await restoreIfPendingOrDeactivated(user);
       const meta = getClientMeta(req, data);
 
-      // Enforce 2FA challenge instead of issuing active tokens when two_factor_enabled is true
-      if (user.two_factor_enabled) {
-        const target = user.email || user.phone;
-        if (!target) {
-          throw new HttpError(400, 'No verified recovery email or phone available for 2FA', 'MFA_TARGET_MISSING');
-        }
-        await issueOtp('login', target);
-        const challengeToken = crypto.randomBytes(24).toString('hex');
-        await redis.set(
-          `mfa:challenge:${challengeToken}`,
-          JSON.stringify({ userId: String(user.id), target, rememberMe: data.rememberMe, meta }),
-          'EX',
-          300
-        );
-        res.json({
-          success: true,
-          twoFactorRequired: true,
-          challengeToken,
-          targetHint: target.includes('@') ? 'email' : 'phone',
-          message: 'Two-factor verification code sent (or enter a 2FA recovery code)',
-        });
+      if (matched.length === 1) {
+        await completeUserLogin(matched[0], data.rememberMe, meta, res);
         return;
       }
 
-      const issued = await issueSessionAndTokens(user, data.rememberMe, meta);
-      if (user.login_alerts_enabled) {
-        void recordSecurityEmailEvent(
-          String(user.id),
-          'login_alert',
-          `New sign-in from ${meta.deviceName}`,
-          user.email || user.phone || null
-        );
+      // Multiple accounts share this email/phone AND matched the password -> return account picker
+      const activeMatched = matched.filter((u) => u.account_status !== 'banned' && u.account_status !== 'suspended');
+      if (activeMatched.length === 0) {
+        throw new HttpError(403, `Account is ${matched[0].account_status}`, 'ACCOUNT_RESTRICTED');
       }
+      if (activeMatched.length === 1) {
+        await completeUserLogin(activeMatched[0], data.rememberMe, meta, res);
+        return;
+      }
+
+      const selectionToken = crypto.randomBytes(24).toString('hex');
+      await redis.set(
+        `login:select:${selectionToken}`,
+        JSON.stringify({
+          userIds: activeMatched.map((u) => String(u.id)),
+          rememberMe: data.rememberMe,
+          meta,
+        }),
+        'EX',
+        300
+      );
+
       res.json({
         success: true,
-        user: issued.summary,
-        sessionId: issued.sessionId,
-        twoFactorRequired: false,
-        ...(wasPendingDeletion ? { restoredFromPendingDeletion: true } : {}),
-        accessToken: issued.accessToken,
-        refreshToken: issued.refreshToken,
+        accountSelectionRequired: true,
+        selectionToken,
+        expiresInSeconds: 300,
+        accounts: activeMatched.map(toAccountPickerItem),
       });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async selectAccountLogin(req: Request, res: Response, next: NextFunction) {
+    try {
+      const { selectionToken, userId } = selectAccountSchema.parse(req.body);
+      const key = `login:select:${selectionToken}`;
+      const raw = await redis.get(key);
+      if (!raw) {
+        throw new HttpError(401, 'Account selection session expired or invalid', 'SELECTION_EXPIRED');
+      }
+
+      const payload = JSON.parse(raw) as {
+        userIds: string[];
+        rememberMe: boolean;
+        meta: { deviceName: string; deviceType: string; ipAddress: string; userAgent: string };
+      };
+
+      if (!payload.userIds.includes(userId)) {
+        throw new HttpError(403, 'Selected account is not part of this login session', 'FORBIDDEN');
+      }
+
+      await redis.del(key);
+      const user = await ProfileModel.findById(userId);
+      if (!user) throw new HttpError(404, 'Account not found', 'NOT_FOUND');
+
+      await completeUserLogin(user, payload.rememberMe, payload.meta, res);
     } catch (err) {
       next(err);
     }
@@ -355,15 +532,40 @@ export const authController = {
   async forgotPassword(req: Request, res: Response, next: NextFunction) {
     try {
       const { identifier } = forgotPasswordSchema.parse(req.body);
-      const user = await AuthModel.findByIdentifier(identifier);
-      // Uniform response to prevent account enumeration
-      if (user) {
-        const target = user.email || user.phone || identifier;
-        await issueOtp('reset_password', target).catch(() => {});
+      const trimmed = identifier.trim();
+
+      // Enforce 45s cooldown BEFORE user lookup so both existing and unknown identifiers return 429 cleanly
+      await checkAndSetCooldown('reset_password', trimmed);
+
+      const candidates = (await AuthModel.findAllByIdentifier(trimmed)) as Array<Record<string, unknown>>;
+      const activeUsers = candidates.filter((u) => u.account_status !== 'banned' && u.account_status !== 'suspended');
+
+      if (activeUsers.length > 0) {
+        const canonicalTarget = pickRecoveryTarget(activeUsers[0], trimmed);
+        if (canonicalTarget) {
+          // Bind alias(es) so Step 2 (/otp/verify) & Step 3 (/reset-password) work with username, phone, OR email
+          await setOtpAlias('reset_password', trimmed, canonicalTarget);
+          for (const u of activeUsers) {
+            if (u.username) await setOtpAlias('reset_password', String(u.username), canonicalTarget);
+          }
+          // Non-blocking async SMTP dispatch prevents timing side-channel
+          await issueOtp('reset_password', canonicalTarget, { asyncEmail: true, skipCooldown: true });
+        }
       }
+
+      // Uniform response prevents account enumeration; only echo maskedTarget if caller typed an email/phone directly
+      const isDirectEmail = trimmed.includes('@');
+      const isDirectPhone = looksLikePhone(trimmed);
       res.json({
         success: true,
         message: 'If an account matches, a verification code has been sent.',
+        expiresInSeconds: 300,
+        ...(isDirectEmail || isDirectPhone
+          ? {
+              channel: isDirectEmail ? 'email' : 'phone',
+              maskedTarget: maskContact(trimmed),
+            }
+          : {}),
       });
     } catch (err) {
       next(err);
@@ -372,20 +574,78 @@ export const authController = {
 
   async resetPassword(req: Request, res: Response, next: NextFunction) {
     try {
-      const { identifier, code, verificationToken, newPassword } = resetPasswordSchema.parse(req.body);
-      const user = await AuthModel.findByIdentifier(identifier);
-      if (!user) throw new HttpError(400, 'Invalid reset request', 'BAD_REQUEST');
+      const { identifier, userId, code, verificationToken, firebaseIdToken, newPassword } = resetPasswordSchema.parse(
+        req.body
+      );
 
-      const target = user.email || user.phone || identifier;
-      await verifyAndConsumeOtp('reset_password', target, code, verificationToken);
+      let verifiedContact: string;
+      if (firebaseIdToken) {
+        const { phoneNumber } = await verifyFirebasePhoneToken(firebaseIdToken);
+        verifiedContact = normalizePhone(phoneNumber);
+      } else {
+        verifiedContact = await verifyAndConsumeOtp('reset_password', identifier, code, verificationToken);
+      }
+
+      // Find all accounts legitimately owned by the verified contact (or matching username if username reset)
+      const byContact = (await AuthModel.findAllByContact(verifiedContact)) as Array<Record<string, unknown>>;
+      const byIdentifier = (await AuthModel.findAllByIdentifier(identifier)) as Array<Record<string, unknown>>;
+      const ownedMap = new Map<string, Record<string, unknown>>();
+      for (const u of byContact) ownedMap.set(String(u.id), u);
+      if (ownedMap.size === 0) {
+        for (const u of byIdentifier) ownedMap.set(String(u.id), u);
+      }
+      const ownedUsers = Array.from(ownedMap.values());
+      if (ownedUsers.length === 0) {
+        throw new HttpError(400, 'Invalid reset request', 'BAD_REQUEST');
+      }
+
+      const activeUsers = ownedUsers.filter((u) => u.account_status !== 'banned' && u.account_status !== 'suspended');
+      if (activeUsers.length === 0) {
+        throw new HttpError(403, `Account is ${ownedUsers[0].account_status}`, 'ACCOUNT_RESTRICTED');
+      }
+
+      let targetUser: Record<string, unknown> | undefined;
+      if (userId) {
+        targetUser = activeUsers.find((u) => String(u.id) === userId);
+        if (!targetUser) {
+          throw new HttpError(403, 'Selected account does not belong to this verified contact', 'FORBIDDEN');
+        }
+      } else if (activeUsers.length === 1) {
+        targetUser = activeUsers[0];
+      } else {
+        throw new HttpError(
+          400,
+          'Multiple accounts are linked to this contact. Please specify userId to reset.',
+          'ACCOUNT_SELECTION_REQUIRED'
+        );
+      }
+
+      // Reject reusing the exact same current password
+      const sameAsOld = await bcrypt.compare(newPassword, String(targetUser.password_hash || DUMMY_BCRYPT_HASH));
+      if (sameAsOld) {
+        throw new HttpError(400, 'Choose a different password than your current password', 'SAME_PASSWORD');
+      }
 
       const passwordHash = await bcrypt.hash(newPassword, 12);
-      await ProfileModel.updateProfile(user.id, { password_hash: passwordHash });
-      await AuthModel.revokeAllUserSessions(user.id);
-      await revokeAllUserAccessTokens(redis, user.id);
-      void recordSecurityEmailEvent(String(user.id), 'password_reset', 'Your INFLIQ password was reset', user.email || user.phone || null);
+      const targetId = String(targetUser.id);
+      await ProfileModel.updateProfile(targetId, { password_hash: passwordHash });
+      await AuthModel.revokeAllUserSessions(targetId);
+      await revokeAllUserAccessTokens(redis, targetId);
 
-      res.json({ success: true, message: 'Password reset successfully' });
+      void recordSecurityEmailEvent(
+        targetId,
+        'password_reset',
+        'Your INFLIQ password was changed',
+        (targetUser.email as string) || (targetUser.phone as string) || null,
+        `The password for your INFLIQ account @${targetUser.username} was just reset, and all previous sessions have been signed out.`
+      );
+
+      res.json({
+        success: true,
+        userId: targetId,
+        username: String(targetUser.username),
+        message: 'Password reset successfully',
+      });
     } catch (err) {
       next(err);
     }
@@ -491,24 +751,20 @@ export const authController = {
       if (!idToken) throw new HttpError(400, 'Missing Firebase idToken', 'BAD_REQUEST');
 
       const { uid, phoneNumber, email } = await verifyFirebasePhoneToken(idToken);
-      const localDigits = phoneNumber.replace(/^\+91/, '').replace(/\D/g, '');
+      const normalizedPhone = normalizePhone(phoneNumber);
+      const existingUsers = (await AuthModel.findAllByContact(normalizedPhone)) as Array<Record<string, unknown>>;
+      const wantsCreateNew = Boolean(req.body?.createNew);
+      const meta = getClientMeta(req, req.body);
 
-      let user =
-        (await AuthModel.findByIdentifier(phoneNumber)) ||
-        (localDigits ? await AuthModel.findByIdentifier(localDigits) : null);
-
-      let isNewUser = false;
-
-      if (user) {
-        if (user.account_status === 'banned' || user.account_status === 'suspended') {
-          throw new HttpError(403, `Account is ${user.account_status}`, 'ACCOUNT_RESTRICTED');
+      if (existingUsers.length === 0 || wantsCreateNew) {
+        if (existingUsers.length >= MAX_ACCOUNTS_PER_CONTACT) {
+          throw new HttpError(
+            409,
+            `Maximum ${MAX_ACCOUNTS_PER_CONTACT} accounts allowed per phone number`,
+            'ACCOUNT_LIMIT_REACHED'
+          );
         }
-        await restoreIfPendingOrDeactivated(user);
-        if (!user.phone_verified) {
-          await ProfileModel.updateProfile(user.id, { phone_verified: true });
-          user.phone_verified = true;
-        }
-      } else {
+
         const requestedUsername = req.body?.username ? String(req.body.username).trim() : '';
         if (!requestedUsername) {
           res.json({
@@ -516,7 +772,9 @@ export const authController = {
             isNewUser: true,
             phoneVerified: true,
             firebaseUid: uid,
-            phone: phoneNumber,
+            phone: normalizedPhone,
+            linkedAccountsCount: existingUsers.length,
+            canCreateNew: existingUsers.length < MAX_ACCOUNTS_PER_CONTACT,
           });
           return;
         }
@@ -525,39 +783,84 @@ export const authController = {
         const rawEmail = req.body?.email ? String(req.body.email).trim().toLowerCase() : email?.toLowerCase();
         const validatedEmail = rawEmail ? z.string().email().parse(rawEmail) : null;
 
-        const existing = await AuthModel.findConflict({
-          username: validatedUsername,
-          email: validatedEmail || undefined,
-          phone: phoneNumber,
-        });
-        if (existing) {
-          throw new HttpError(409, 'Username, email, or mobile number is already registered', 'CONFLICT');
+        const usernameTaken = await AuthModel.findByUsername(validatedUsername);
+        if (usernameTaken) {
+          throw new HttpError(409, 'Username is already taken', 'CONFLICT');
+        }
+        if (validatedEmail) {
+          const emailCount = await AuthModel.countByEmail(validatedEmail);
+          if (emailCount >= MAX_ACCOUNTS_PER_CONTACT) {
+            throw new HttpError(
+              409,
+              `Maximum ${MAX_ACCOUNTS_PER_CONTACT} accounts allowed per email address`,
+              'ACCOUNT_LIMIT_REACHED'
+            );
+          }
         }
 
         const randomPass = await bcrypt.hash(crypto.randomBytes(24).toString('hex'), 12);
-        user = await AuthModel.createUser({
+        const newUser = await AuthModel.createUser({
           username: validatedUsername,
           email: validatedEmail,
-          phone: phoneNumber,
+          phone: normalizedPhone,
           password_hash: randomPass,
           name: req.body?.name ? String(req.body.name).trim().slice(0, 120) : validatedUsername,
           phone_verified: true,
           email_verified: false,
         });
-        isNewUser = true;
+
+        const issued = await issueSessionAndTokens(newUser, true, meta);
+        res.status(201).json({
+          success: true,
+          isNewUser: true,
+          phoneVerified: true,
+          user: issued.summary,
+          sessionId: issued.sessionId,
+          accessToken: issued.accessToken,
+          refreshToken: issued.refreshToken,
+        });
+        return;
       }
 
-      const meta = getClientMeta(req, req.body);
-      const issued = await issueSessionAndTokens(user, true, meta);
+      const activeUsers = existingUsers.filter(
+        (u) => u.account_status !== 'banned' && u.account_status !== 'suspended'
+      );
+      if (activeUsers.length === 0) {
+        throw new HttpError(403, `Account is ${existingUsers[0].account_status}`, 'ACCOUNT_RESTRICTED');
+      }
+
+      if (activeUsers.length === 1) {
+        const user = activeUsers[0];
+        if (!user.phone_verified) {
+          await ProfileModel.updateProfile(String(user.id), { phone_verified: true });
+          user.phone_verified = true;
+        }
+        await completeUserLogin(user, true, meta, res, { isNewUser: false, phoneVerified: true });
+        return;
+      }
+
+      // Multiple accounts share this verified E.164 phone -> return selectionToken + accounts[]
+      const selectionToken = crypto.randomBytes(24).toString('hex');
+      await redis.set(
+        `login:select:${selectionToken}`,
+        JSON.stringify({
+          userIds: activeUsers.map((u) => String(u.id)),
+          rememberMe: true,
+          meta,
+        }),
+        'EX',
+        300
+      );
 
       res.json({
         success: true,
-        isNewUser,
+        isNewUser: false,
         phoneVerified: true,
-        user: issued.summary,
-        sessionId: issued.sessionId,
-        accessToken: issued.accessToken,
-        refreshToken: issued.refreshToken,
+        accountSelectionRequired: true,
+        selectionToken,
+        expiresInSeconds: 300,
+        canCreateNew: existingUsers.length < MAX_ACCOUNTS_PER_CONTACT,
+        accounts: activeUsers.map(toAccountPickerItem),
       });
     } catch (err) {
       next(err);

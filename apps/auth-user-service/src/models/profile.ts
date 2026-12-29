@@ -48,6 +48,8 @@ export const updateProfileSchema = z.object({
   website: z.string().url().max(255).nullable().optional(),
   avatar: safeAvatarUrl.nullable().optional(),
   isPrivate: z.boolean().optional(),
+  otp: z.string().min(4).max(8).optional(),
+  verificationToken: z.string().min(16).max(128).optional(),
 });
 
 export function toUserSummary(row: Record<string, unknown>): UserSummary {
