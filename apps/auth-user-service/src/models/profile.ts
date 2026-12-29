@@ -28,7 +28,22 @@ export const updateProfileSchema = z.object({
   phone: z.string().min(6).max(32).nullable().optional(),
   location: z.string().max(120).optional(),
   bio: z.string().max(500).optional(),
-  dob: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'DOB must be YYYY-MM-DD').nullable().optional(),
+  dob: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, 'DOB must be YYYY-MM-DD')
+    .refine(
+      (val) => {
+        const d = new Date(`${val}T00:00:00Z`);
+        if (Number.isNaN(d.getTime())) return false;
+        const now = new Date();
+        if (d.getTime() > now.getTime()) return false;
+        const ageYears = (now.getTime() - d.getTime()) / (365.25 * 24 * 60 * 60 * 1000);
+        return ageYears >= 13 && ageYears <= 120;
+      },
+      { message: 'You must be at least 13 years old and DOB cannot be in the future' }
+    )
+    .nullable()
+    .optional(),
   gender: z.enum(['male', 'female', 'non_binary', 'prefer_not_to_say', 'other']).nullable().optional(),
   website: z.string().url().max(255).nullable().optional(),
   avatar: safeAvatarUrl.nullable().optional(),
@@ -41,7 +56,7 @@ export function toUserSummary(row: Record<string, unknown>): UserSummary {
     username: String(row.username),
     name: String(row.name || ''),
     avatar: row.avatar ? String(row.avatar) : null,
-    isVerified: Boolean(row.is_verified),
+    isVerified: Boolean(row.is_verified) && row.show_verified_badge !== false,
     isPrivate: Boolean(row.is_private),
     accountStatus: String(row.account_status || 'active'),
   };

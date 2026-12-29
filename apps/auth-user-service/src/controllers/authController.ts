@@ -20,6 +20,7 @@ import {
   forgotPasswordSchema,
   hashToken,
   loginSchema,
+  normalizePhone,
   registerSchema,
   resetPasswordSchema,
   sendOtpSchema,
@@ -67,6 +68,16 @@ async function issueSessionAndTokens(
   const accessToken = signAccessToken({ ...basePayload, sid: String(session.id) });
 
   return { summary, sessionId: String(session.id), accessToken, refreshToken };
+}
+
+// Constant-time dummy bcrypt hash so missing-user login checks take identical time
+const DUMMY_BCRYPT_HASH = '$2a$12$C6UzMDM.H6dfI/f/IKxGhu6fO1a8nG0q7Y/e0p5.6b5g6/h5i6j7K';
+
+async function recordSecurityEmailEvent(userId: string, eventType: string, subject: string, recipient: string | null) {
+  if (!recipient) return;
+  await db('security_emails')
+    .insert({ user_id: userId, event_type: eventType, subject, recipient })
+    .catch(() => {});
 }
 
 async function restoreIfPendingOrDeactivated(user: Record<string, unknown>) {
@@ -158,7 +169,8 @@ export const authController = {
     try {
       const data = registerSchema.parse(req.body);
       const normalizedEmail = data.email ? data.email.trim().toLowerCase() : undefined;
-      const normalizedPhone = data.phone ? data.phone.trim() : undefined;
+      const rawPhone = data.phone ? data.phone.trim() : undefined;
+      const normalizedPhone = rawPhone ? normalizePhone(rawPhone) : undefined;
       const normalizedUsername = data.username.trim().toLowerCase();
 
       const existing = await AuthModel.findConflict({
@@ -170,9 +182,17 @@ export const authController = {
         throw new HttpError(409, 'Username, email, or mobile number is already registered', 'CONFLICT');
       }
 
-      // Enforce OTP verification before creating an active account
-      const otpTarget = normalizedPhone || normalizedEmail!;
-      await verifyAndConsumeOtp('register', otpTarget, data.otp, data.verificationToken);
+      // Accept OTP verified against either raw phone input or normalized E.164 phone
+      const otpTarget = rawPhone || normalizedEmail!;
+      try {
+        await verifyAndConsumeOtp('register', otpTarget, data.otp, data.verificationToken);
+      } catch (err) {
+        if (normalizedPhone && normalizedPhone !== otpTarget) {
+          await verifyAndConsumeOtp('register', normalizedPhone, data.otp, data.verificationToken);
+        } else {
+          throw err;
+        }
+      }
       const phoneVerified = Boolean(normalizedPhone);
       const emailVerified = !normalizedPhone && Boolean(normalizedEmail);
 
@@ -205,14 +225,28 @@ export const authController = {
   async login(req: Request, res: Response, next: NextFunction) {
     try {
       const data = loginSchema.parse(req.body);
+      const failKey = `login:fail:${data.identifier.trim().toLowerCase()}`;
+      const fails = Number((await redis.get(failKey).catch(() => '0')) || 0);
+      if (fails >= 10) {
+        throw new HttpError(429, 'Too many failed login attempts. Please try again in 15 minutes.', 'ACCOUNT_LOCKED');
+      }
+
       const user = await AuthModel.findByIdentifier(data.identifier);
-      if (!user || !(await bcrypt.compare(data.password, user.password_hash))) {
+      // Constant-time bcrypt compare even when user is not found (prevents timing oracle)
+      const hashToCheck = user?.password_hash || DUMMY_BCRYPT_HASH;
+      const passwordMatches = await bcrypt.compare(data.password, hashToCheck);
+      if (!user || !passwordMatches) {
+        const nextFails = await redis.incr(failKey).catch(() => 1);
+        if (nextFails === 1) await redis.expire(failKey, 900).catch(() => {});
         throw new HttpError(401, 'Invalid credentials', 'INVALID_CREDENTIALS');
       }
+      await redis.del(failKey).catch(() => {});
+
       if (user.account_status === 'banned' || user.account_status === 'suspended') {
         throw new HttpError(403, `Account is ${user.account_status}`, 'ACCOUNT_RESTRICTED');
       }
 
+      const wasPendingDeletion = user.account_status === 'pending_deletion';
       await restoreIfPendingOrDeactivated(user);
       const meta = getClientMeta(req, data);
 
@@ -235,17 +269,26 @@ export const authController = {
           twoFactorRequired: true,
           challengeToken,
           targetHint: target.includes('@') ? 'email' : 'phone',
-          message: 'Two-factor verification code sent',
+          message: 'Two-factor verification code sent (or enter a 2FA recovery code)',
         });
         return;
       }
 
       const issued = await issueSessionAndTokens(user, data.rememberMe, meta);
+      if (user.login_alerts_enabled) {
+        void recordSecurityEmailEvent(
+          String(user.id),
+          'login_alert',
+          `New sign-in from ${meta.deviceName}`,
+          user.email || user.phone || null
+        );
+      }
       res.json({
         success: true,
         user: issued.summary,
         sessionId: issued.sessionId,
         twoFactorRequired: false,
+        ...(wasPendingDeletion ? { restoredFromPendingDeletion: true } : {}),
         accessToken: issued.accessToken,
         refreshToken: issued.refreshToken,
       });
@@ -267,7 +310,21 @@ export const authController = {
         rememberMe: boolean;
         meta: { deviceName: string; deviceType: string; ipAddress: string; userAgent: string };
       };
-      await verifyAndConsumeOtp('login', challenge.target, code);
+
+      const normalizedCode = code.trim().toUpperCase();
+      // Support 9-char recovery codes (XXXX-XXXX) as well as 6-digit OTPs
+      if (/^[A-F0-9]{4}-[A-F0-9]{4}$/.test(normalizedCode)) {
+        const [matched] = await db('two_factor_recovery_codes')
+          .where({ user_id: challenge.userId, code_hash: hashToken(normalizedCode), used: false })
+          .update({ used: true })
+          .returning('id');
+        if (!matched) {
+          throw new HttpError(400, 'Invalid or already used 2FA recovery code', 'INVALID_RECOVERY_CODE');
+        }
+      } else {
+        await verifyAndConsumeOtp('login', challenge.target, code);
+      }
+
       await redis.del(key);
 
       const user = await ProfileModel.findById(challenge.userId);
@@ -276,6 +333,12 @@ export const authController = {
       }
 
       const issued = await issueSessionAndTokens(user, challenge.rememberMe, challenge.meta);
+      void recordSecurityEmailEvent(
+        String(user.id),
+        'login_2fa_verified',
+        `New 2FA sign-in from ${challenge.meta.deviceName}`,
+        user.email || user.phone || null
+      );
       res.json({
         success: true,
         user: issued.summary,
@@ -320,6 +383,7 @@ export const authController = {
       await ProfileModel.updateProfile(user.id, { password_hash: passwordHash });
       await AuthModel.revokeAllUserSessions(user.id);
       await revokeAllUserAccessTokens(redis, user.id);
+      void recordSecurityEmailEvent(String(user.id), 'password_reset', 'Your INFLIQ password was reset', user.email || user.phone || null);
 
       res.json({ success: true, message: 'Password reset successfully' });
     } catch (err) {
@@ -343,9 +407,18 @@ export const authController = {
       }
 
       const tokenHash = hashToken(refreshToken);
+      const graceKey = `refresh:grace:${tokenHash}`;
+
+      // 8-second grace window handles concurrent 401 refresh storms cleanly without nuclear logout
+      const graceCached = await redis.get(graceKey).catch(() => null);
+      if (graceCached) {
+        const cached = JSON.parse(graceCached) as { sessionId: string; accessToken: string; refreshToken: string };
+        res.json({ success: true, ...cached });
+        return;
+      }
+
       const record = await AuthModel.consumeRefreshTokenAtomic(tokenHash);
       if (!record) {
-        // Check for refresh token reuse (already revoked token replayed)
         const existing = await AuthModel.findRefreshTokenAnyState(tokenHash);
         if (existing && existing.revoked) {
           await AuthModel.revokeAllUserSessions(String(existing.user_id));
@@ -360,7 +433,6 @@ export const authController = {
         throw new HttpError(403, 'Account unavailable', 'ACCOUNT_RESTRICTED');
       }
 
-      // Preserve original rememberMe TTL (7d vs 30d)
       const originalDurationMs = new Date(record.expires_at).getTime() - new Date(record.created_at).getTime();
       const rememberMe = originalDurationMs > 8 * 86400 * 1000;
       const issued = await issueSessionAndTokens(user, rememberMe, {
@@ -370,12 +442,14 @@ export const authController = {
         userAgent: String(req.headers['user-agent'] || record.user_agent || ''),
       });
 
-      res.json({
-        success: true,
+      const responsePayload = {
         sessionId: issued.sessionId,
         accessToken: issued.accessToken,
         refreshToken: issued.refreshToken,
-      });
+      };
+      await redis.set(graceKey, JSON.stringify(responsePayload), 'EX', 8).catch(() => {});
+
+      res.json({ success: true, ...responsePayload });
     } catch (err) {
       next(err);
     }
@@ -396,7 +470,11 @@ export const authController = {
         try {
           const decoded = verifyAccessToken(bearer);
           await revokeAccessTokenJti(redis, decoded.jti);
-          if (decoded.sid) await revokeSessionAccess(redis, decoded.sid);
+          if (decoded.sid) {
+            await revokeSessionAccess(redis, decoded.sid);
+            // Also revoke backing DB session even when refreshToken body was omitted
+            await AuthModel.revokeSessionById(decoded.sid, decoded.sub);
+          }
         } catch {
           // ignore expired access token on logout
         }

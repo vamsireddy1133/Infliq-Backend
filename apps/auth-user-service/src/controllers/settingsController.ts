@@ -15,6 +15,7 @@ import {
   verificationRequestSchema,
 } from '../models/settings';
 import { syncUserSummaryCache } from '../services/userCacheService';
+import { verifyAndConsumeOtp } from '../services/otpService';
 
 function formatPreferences(row: Record<string, unknown>) {
   return {
@@ -173,11 +174,19 @@ export const settingsController = {
 
   async deactivateAccount(req: Request, res: Response, next: NextFunction) {
     try {
-      const { password } = deleteAccountSchema.parse(req.body);
       const user = await ProfileModel.findById(req.user!.sub);
       if (!user) throw new HttpError(404, 'User not found', 'NOT_FOUND');
-      const valid = await bcrypt.compare(password, user.password_hash);
-      if (!valid) throw new HttpError(401, 'Password is incorrect', 'INVALID_CREDENTIALS');
+
+      // Support either password OR OTP (for Firebase phone-only users without a known password)
+      if (req.body?.otp) {
+        const target = user.phone || user.email;
+        if (!target) throw new HttpError(400, 'No recovery contact available for OTP verification', 'BAD_REQUEST');
+        await verifyAndConsumeOtp('verify_contact', target, String(req.body.otp));
+      } else {
+        const { password } = deleteAccountSchema.parse(req.body);
+        const valid = await bcrypt.compare(password, user.password_hash);
+        if (!valid) throw new HttpError(401, 'Password is incorrect', 'INVALID_CREDENTIALS');
+      }
 
       const updated = await ProfileModel.updateProfile(req.user!.sub, {
         account_status: 'deactivated',
@@ -195,14 +204,23 @@ export const settingsController = {
 
   async requestAccountDeletion(req: Request, res: Response, next: NextFunction) {
     try {
-      const { password, reason } = deleteAccountSchema.parse(req.body);
       const user = await ProfileModel.findById(req.user!.sub);
       if (!user) throw new HttpError(404, 'User not found', 'NOT_FOUND');
 
-      const valid = await bcrypt.compare(password, user.password_hash);
-      if (!valid) throw new HttpError(401, 'Password is incorrect', 'INVALID_CREDENTIALS');
+      let reason = '';
+      if (req.body?.otp) {
+        const target = user.phone || user.email;
+        if (!target) throw new HttpError(400, 'No recovery contact available for OTP verification', 'BAD_REQUEST');
+        await verifyAndConsumeOtp('verify_contact', target, String(req.body.otp));
+        reason = String(req.body?.reason || '').slice(0, 500);
+      } else {
+        const parsed = deleteAccountSchema.parse(req.body);
+        const valid = await bcrypt.compare(parsed.password, user.password_hash);
+        if (!valid) throw new HttpError(401, 'Password is incorrect', 'INVALID_CREDENTIALS');
+        reason = parsed.reason || '';
+      }
 
-      const deletion = await SettingsModel.scheduleAccountDeletion(user.id, reason || '');
+      const deletion = await SettingsModel.scheduleAccountDeletion(user.id, reason);
       const updated = await ProfileModel.updateProfile(user.id, {
         account_status: 'pending_deletion',
         deactivated_at: new Date(),

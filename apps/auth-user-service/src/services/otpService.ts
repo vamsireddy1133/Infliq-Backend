@@ -104,6 +104,7 @@ export async function verifyOtpStep(purpose: OtpPurpose, target: string, code: s
   await redis.del(key, attKey);
   await redis.set(verifiedCodeKey(purpose, norm), candidateHash, 'EX', VERIFIED_TOKEN_TTL_SECONDS);
   await redis.set(verifiedTokenKey(purpose, norm, verificationToken), '1', 'EX', VERIFIED_TOKEN_TTL_SECONDS);
+  await redis.set(`otp:verified-ptr:${purpose}:${norm}`, verificationToken, 'EX', VERIFIED_TOKEN_TTL_SECONDS);
   return { verificationToken };
 }
 
@@ -139,7 +140,11 @@ export async function verifyAndConsumeOtp(
   const vCodeKey = verifiedCodeKey(purpose, norm);
   const preVerifiedHash = await redis.get(vCodeKey);
   if (preVerifiedHash && preVerifiedHash === candidateHash) {
-    await redis.del(vCodeKey);
+    const ptrKey = `otp:verified-ptr:${purpose}:${norm}`;
+    const linkedToken = await redis.get(ptrKey);
+    const keysToDel = [vCodeKey, ptrKey];
+    if (linkedToken) keysToDel.push(verifiedTokenKey(purpose, norm, linkedToken));
+    await redis.del(...keysToDel);
     return;
   }
 

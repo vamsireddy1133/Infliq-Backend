@@ -96,9 +96,18 @@ export const loginSchema = z.object({
   deviceType: z.enum(['web', 'ios', 'android']).default('web'),
 });
 
+export function normalizePhone(raw: string): string {
+  const cleaned = raw.trim().replace(/[\s\-().]/g, '');
+  if (!cleaned) return '';
+  if (/^\d{10}$/.test(cleaned)) return `+91${cleaned}`;
+  if (/^91\d{10}$/.test(cleaned)) return `+${cleaned}`;
+  if (cleaned.startsWith('+')) return cleaned;
+  return `+${cleaned}`;
+}
+
 export const verify2faLoginSchema = z.object({
   challengeToken: z.string().min(16).max(128),
-  code: z.string().min(4).max(8),
+  code: z.string().trim().min(4).max(16),
 });
 
 export const forgotPasswordSchema = z.object({
@@ -148,11 +157,17 @@ export const AuthModel = {
   },
 
   findConflict(params: { username?: string; email?: string; phone?: string; excludeUserId?: string }) {
+    const normPhone = params.phone ? normalizePhone(params.phone) : undefined;
+    const rawDigits = params.phone ? params.phone.replace(/\D/g, '').slice(-10) : undefined;
     return db('users')
       .where((qb) => {
         if (params.username) qb.orWhereRaw('LOWER(username) = LOWER(?)', [params.username]);
         if (params.email) qb.orWhereRaw('LOWER(email) = LOWER(?)', [params.email]);
-        if (params.phone) qb.orWhere('phone', params.phone);
+        if (params.phone) {
+          qb.orWhere('phone', params.phone);
+          if (normPhone && normPhone !== params.phone) qb.orWhere('phone', normPhone);
+          if (rawDigits && rawDigits.length === 10) qb.orWhere('phone', rawDigits);
+        }
       })
       .modify((qb) => {
         if (params.excludeUserId) qb.andWhereNot({ id: params.excludeUserId });
@@ -162,10 +177,18 @@ export const AuthModel = {
 
   findByIdentifier(identifier: string) {
     const trimmed = identifier.trim();
+    const digitsOnly = trimmed.replace(/\D/g, '');
+    const maybePhone = digitsOnly.length >= 10 && !trimmed.includes('@') && !/[a-zA-Z]/.test(trimmed);
+    const normPhone = maybePhone ? normalizePhone(trimmed) : null;
+    const last10 = maybePhone ? digitsOnly.slice(-10) : null;
     return db('users')
       .whereRaw('LOWER(username) = LOWER(?)', [trimmed])
       .orWhereRaw('LOWER(email) = LOWER(?)', [trimmed])
       .orWhere('phone', trimmed)
+      .modify((qb) => {
+        if (normPhone && normPhone !== trimmed) qb.orWhere('phone', normPhone);
+        if (last10 && last10 !== trimmed && last10 !== normPhone) qb.orWhere('phone', last10);
+      })
       .first();
   },
 
@@ -232,10 +255,11 @@ export const AuthModel = {
     return row || null;
   },
 
-  revokeAllUserSessions(userId: string, exceptSessionId?: string) {
+  async revokeAllUserSessions(userId: string, exceptSessionId?: string): Promise<string[]> {
     const query = db('refresh_tokens').where({ user_id: userId, revoked: false });
     if (exceptSessionId) query.andWhereNot({ id: exceptSessionId });
-    return query.update({ revoked: true });
+    const rows = await query.update({ revoked: true }).returning('id');
+    return (rows as Array<{ id: string }>).map((r) => String(r.id));
   },
 
   listActiveSessions(userId: string) {

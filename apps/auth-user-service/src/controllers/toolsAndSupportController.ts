@@ -4,8 +4,9 @@ import { z } from 'zod';
 import { assertUuid, HttpError } from '@infliq/shared';
 import { db } from '../config';
 import { hashToken } from '../models/auth';
-import { ProfileModel } from '../models/profile';
+import { ProfileModel, toUserSummary } from '../models/profile';
 import { SettingsModel } from '../models/settings';
+import { syncUserSummaryCache } from '../services/userCacheService';
 
 const createTicketSchema = z.object({
   category: z.enum(['bug', 'account', 'billing', 'safety', 'feature', 'general']).default('general'),
@@ -33,13 +34,23 @@ export const toolsAndSupportController = {
 
   async logTimeSpent(req: Request, res: Response, next: NextFunction) {
     try {
-      const { seconds } = z.object({ seconds: z.number().int().min(1).max(86400) }).parse(req.body);
-      const day = new Date().toISOString().slice(0, 10);
+      const { seconds, day: requestedDay } = z
+        .object({
+          seconds: z.number().int().min(1).max(86400),
+          day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+        })
+        .parse(req.body);
+      const todayUtc = new Date();
+      let day = todayUtc.toISOString().slice(0, 10);
+      if (requestedDay) {
+        const diffDays = Math.abs(new Date(`${requestedDay}T00:00:00Z`).getTime() - todayUtc.getTime()) / 86400000;
+        if (diffDays <= 1.5) day = requestedDay;
+      }
       await db.raw(
         `INSERT INTO user_time_spent (user_id, day, seconds, updated_at)
-         VALUES (?, ?, ?, NOW())
+         VALUES (?, ?, LEAST(?, 86400), NOW())
          ON CONFLICT (user_id, day)
-         DO UPDATE SET seconds = user_time_spent.seconds + EXCLUDED.seconds, updated_at = NOW()`,
+         DO UPDATE SET seconds = LEAST(user_time_spent.seconds + EXCLUDED.seconds, 86400), updated_at = NOW()`,
         [req.user!.sub, day, seconds]
       );
       const row = await db('user_time_spent').where({ user_id: req.user!.sub, day }).first();
@@ -144,8 +155,14 @@ export const toolsAndSupportController = {
   async updateVerificationVisibility(req: Request, res: Response, next: NextFunction) {
     try {
       const { showVerifiedBadge } = z.object({ showVerifiedBadge: z.boolean() }).parse(req.body);
+      const current = await ProfileModel.findById(req.user!.sub);
+      if (!current) throw new HttpError(404, 'User not found', 'NOT_FOUND');
+      if (!current.is_verified) {
+        throw new HttpError(403, 'Only verified accounts can toggle verified badge visibility', 'NOT_VERIFIED');
+      }
       const updated = await ProfileModel.updateProfile(req.user!.sub, { show_verified_badge: showVerifiedBadge });
       if (!updated) throw new HttpError(404, 'User not found', 'NOT_FOUND');
+      await syncUserSummaryCache(toUserSummary(updated));
       res.json({
         success: true,
         isVerified: Boolean(updated.is_verified),

@@ -1,8 +1,8 @@
 import type { Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import { assertUuid, HttpError, revokeAllUserAccessTokens } from '@infliq/shared';
-import { redis } from '../config';
-import { AuthModel } from '../models/auth';
+import { db, redis } from '../config';
+import { AuthModel, normalizePhone } from '../models/auth';
 import { ProfileModel, toUserSummary, updateProfileSchema } from '../models/profile';
 import { SettingsModel } from '../models/settings';
 import { syncUserSummaryCache } from '../services/userCacheService';
@@ -47,16 +47,22 @@ export const profileController = {
       if (patch.username !== undefined) {
         const lower = patch.username.trim().toLowerCase();
         if (lower !== String(current.username).toLowerCase()) {
+          const cooldownKey = `username:cooldown:${userId}`;
+          const inCooldown = await redis.get(cooldownKey).catch(() => null);
+          if (inCooldown && process.env.NODE_ENV === 'production') {
+            throw new HttpError(429, 'Username can only be changed once every 14 days', 'USERNAME_COOLDOWN');
+          }
           const taken = await ProfileModel.findByUsername(lower);
           if (taken && taken.id !== userId) {
             throw new HttpError(409, 'Username is already taken', 'CONFLICT');
           }
           fields.username = lower;
+          await redis.set(cooldownKey, '1', 'EX', 14 * 86400).catch(() => {});
         }
       }
 
       const nextEmail = patch.email !== undefined ? (patch.email ? patch.email.trim().toLowerCase() : null) : current.email;
-      const nextPhone = patch.phone !== undefined ? (patch.phone ? patch.phone.trim() : null) : current.phone;
+      const nextPhone = patch.phone !== undefined ? (patch.phone ? normalizePhone(patch.phone) : null) : current.phone;
       if (!nextEmail && !nextPhone) {
         throw new HttpError(400, 'At least one recovery email or phone number is required', 'CONTACT_REQUIRED');
       }
@@ -68,6 +74,14 @@ export const profileController = {
         }
         fields.email = nextEmail;
         fields.email_verified = false;
+        await db('security_emails')
+          .insert({
+            user_id: userId,
+            event_type: 'email_changed',
+            subject: 'Your INFLIQ account email was updated',
+            recipient: nextEmail || current.email || '',
+          })
+          .catch(() => {});
       }
 
       if (patch.phone !== undefined && nextPhone !== current.phone) {
