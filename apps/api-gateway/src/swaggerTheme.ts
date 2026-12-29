@@ -425,6 +425,9 @@ export const INFLIQ_SWAGGER_JS = `
   var apiStatuses = {};
   var showOnlyNew = false;
   var totalApis = 0;
+  var domObserver = null;
+  var decorateTimer = null;
+  var isDecorating = false;
 
   function getPendingNewCountForTag(tagKey) {
     var list = tagNewOps[tagKey] || [];
@@ -461,9 +464,10 @@ export const INFLIQ_SWAGGER_JS = `
           else if (arrowBtn) tagBtn.insertBefore(newBadge, arrowBtn);
           else tagBtn.appendChild(newBadge);
         }
-        newBadge.textContent = pending + ' New';
-        newBadge.style.display = 'inline-flex';
-      } else if (newBadge) {
+        var desiredText = pending + ' New';
+        if (newBadge.textContent !== desiredText) newBadge.textContent = desiredText;
+        if (newBadge.style.display !== 'inline-flex') newBadge.style.display = 'inline-flex';
+      } else if (newBadge && newBadge.style.display !== 'none') {
         newBadge.style.display = 'none';
       }
     });
@@ -571,9 +575,14 @@ export const INFLIQ_SWAGGER_JS = `
   }
 
   function decorateModuleCards() {
-    formatServerDropdown();
-    decorateOperationRows();
-    var sections = document.querySelectorAll('.opblock-tag-section');
+    if (isDecorating) return;
+    isDecorating = true;
+    var root = document.getElementById('swagger-ui');
+    if (domObserver) domObserver.disconnect();
+    try {
+      formatServerDropdown();
+      decorateOperationRows();
+      var sections = document.querySelectorAll('.opblock-tag-section');
     sections.forEach(function (sec) {
       var tagBtn = sec.querySelector('.opblock-tag');
       if (!tagBtn) return;
@@ -607,9 +616,10 @@ export const INFLIQ_SWAGGER_JS = `
           else if (arrEl) tagBtn.insertBefore(newBadge, arrEl);
           else tagBtn.appendChild(newBadge);
         }
-        newBadge.textContent = pendingNew + ' New';
-        newBadge.style.display = 'inline-flex';
-      } else if (newBadge) {
+        var desiredNewText = pendingNew + ' New';
+        if (newBadge.textContent !== desiredNewText) newBadge.textContent = desiredNewText;
+        if (newBadge.style.display !== 'inline-flex') newBadge.style.display = 'inline-flex';
+      } else if (newBadge && newBadge.style.display !== 'none') {
         newBadge.style.display = 'none';
       }
 
@@ -656,6 +666,12 @@ export const INFLIQ_SWAGGER_JS = `
         }
       }
     });
+    } finally {
+      isDecorating = false;
+      if (domObserver && root) {
+        domObserver.observe(root, { childList: true, subtree: true });
+      }
+    }
   }
 
   function mountInfliqHeader() {
@@ -782,11 +798,16 @@ export const INFLIQ_SWAGGER_JS = `
       });
     }
 
-    // Keep badges, internal module search bars, and Production server label synced as Swagger UI re-renders
-    var observer = new MutationObserver(function () {
-      decorateModuleCards();
+    // Debounced MutationObserver (disconnects during self-mutations so it can never loop)
+    domObserver = new MutationObserver(function () {
+      if (isDecorating) return;
+      if (decorateTimer) clearTimeout(decorateTimer);
+      decorateTimer = setTimeout(function () {
+        decorateTimer = null;
+        decorateModuleCards();
+      }, 40);
     });
-    observer.observe(root, { childList: true, subtree: true });
+    domObserver.observe(root, { childList: true, subtree: true });
 
     function runGlobalSearch() {
       var q = (input.value || '').trim().toLowerCase();
