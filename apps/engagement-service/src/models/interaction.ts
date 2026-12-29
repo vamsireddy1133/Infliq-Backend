@@ -95,11 +95,28 @@ export const InteractionModel = {
     return query.limit(params.limit).offset(params.offset);
   },
 
+  async countComments(postId: string): Promise<number> {
+    const row = await db('comments').where({ post_id: postId, status: 'active' }).count('* as cnt').first();
+    return Number(row?.cnt || 0);
+  },
+
   async deleteComment(commentId: string, authorId: string) {
     const [removed] = await db('comments')
       .where({ id: commentId, author_id: authorId, status: 'active' })
       .update({ status: 'removed', updated_at: db.fn.now() })
       .returning(['id', 'post_id']);
+    if (removed) {
+      await adjustCachedMetric(String(removed.post_id), 'comments_count', -1);
+    }
+    return removed ? 1 : 0;
+  },
+
+  async deleteStoryComment(storyId: string, commentId: string, requesterId: string, isStoryOwner: boolean) {
+    const query = db('comments').where({ id: commentId, post_id: storyId, status: 'active' });
+    if (!isStoryOwner) {
+      query.andWhere({ author_id: requesterId });
+    }
+    const [removed] = await query.update({ status: 'removed', updated_at: db.fn.now() }).returning(['id', 'post_id']);
     if (removed) {
       await adjustCachedMetric(String(removed.post_id), 'comments_count', -1);
     }

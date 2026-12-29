@@ -2,6 +2,29 @@ import type { Request, Response, NextFunction } from 'express';
 import { getUserSummaries, HttpError, KAFKA_TOPICS } from '@infliq/shared';
 import { kafkaProducer, logger, POSTS_SERVICE_URL, redis } from '../config';
 
+async function resolvePostMeta(
+  postId: string
+): Promise<{ id: string; author_id: string; type?: string; expires_at?: string | null } | null> {
+  try {
+    const res = await fetch(`${POSTS_SERVICE_URL}/internal/posts/batch`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-internal-token': process.env.INTERNAL_SERVICE_TOKEN || 'infliq-internal-dev-token',
+      },
+      body: JSON.stringify({ postIds: [postId] }),
+      signal: AbortSignal.timeout(3000),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      posts?: Array<{ id: string; author_id: string; type?: string; expires_at?: string | null }>;
+    };
+    return data.posts?.[0] || null;
+  } catch {
+    return null;
+  }
+}
+
 async function resolvePostAuthorId(postId: string): Promise<string | null> {
   const cacheKey = `post:author:${postId}`;
   try {
@@ -10,26 +33,12 @@ async function resolvePostAuthorId(postId: string): Promise<string | null> {
   } catch {
     // ignore cache miss
   }
-  try {
-    const res = await fetch(`${POSTS_SERVICE_URL}/internal/posts/batch`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-internal-token': process.env.INTERNAL_SERVICE_TOKEN || 'dev-internal-token',
-      },
-      body: JSON.stringify({ postIds: [postId] }),
-      signal: AbortSignal.timeout(3000),
-    });
-    if (!res.ok) return null;
-    const data = (await res.json()) as { posts?: Array<{ id: string; author_id: string }> };
-    const authorId = data.posts?.[0]?.author_id ? String(data.posts[0].author_id) : null;
-    if (authorId) {
-      await redis.set(cacheKey, authorId, 'EX', 86400).catch(() => {});
-    }
-    return authorId;
-  } catch {
-    return null;
+  const meta = await resolvePostMeta(postId);
+  const authorId = meta?.author_id ? String(meta.author_id) : null;
+  if (authorId) {
+    await redis.set(cacheKey, authorId, 'EX', 86400).catch(() => {});
   }
+  return authorId;
 }
 import {
   batchMetricsSchema,
@@ -192,6 +201,95 @@ export const interactionController = {
       const updated = await InteractionModel.deleteComment(req.params.commentId, req.user!.sub);
       if (!updated) throw new HttpError(404, 'Comment not found', 'NOT_FOUND');
       res.json({ success: true });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  // Dedicated Story Comments / Replies (validated against active 24h story)
+  async addStoryComment(req: Request, res: Response, next: NextFunction) {
+    try {
+      const storyId = req.params.storyId;
+      const authorId = req.user!.sub;
+      const { body, parentId } = createCommentSchema.parse(req.body);
+
+      const story = await resolvePostMeta(storyId);
+      if (!story || story.type !== 'story') {
+        throw new HttpError(404, 'Story not found', 'NOT_FOUND');
+      }
+      if (story.expires_at && new Date(story.expires_at).getTime() <= Date.now()) {
+        throw new HttpError(410, 'Story has expired', 'STORY_EXPIRED');
+      }
+
+      const comment = await InteractionModel.addComment(storyId, authorId, body, parentId);
+      const [summaries, totalComments] = await Promise.all([
+        getUserSummaries(redis, [authorId]),
+        InteractionModel.countComments(storyId),
+      ]);
+
+      const recipientId = String(story.author_id);
+      if (recipientId && recipientId !== authorId) {
+        kafkaProducer
+          .publishEvent(KAFKA_TOPICS.ENGAGEMENT_EVENTS, recipientId, parentId ? 'comment.replied' : 'post.commented', {
+            actorId: authorId,
+            recipientId,
+            postId: storyId,
+            preview: body.slice(0, 80),
+          })
+          .catch((err) => logger.warn('Failed to publish story comment event', { error: err instanceof Error ? err.message : String(err) }));
+      }
+
+      res.status(201).json({
+        success: true,
+        commentsCount: totalComments,
+        comment: { ...comment, author: summaries.get(authorId) || null },
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async listStoryComments(req: Request, res: Response, next: NextFunction) {
+    try {
+      const storyId = req.params.storyId;
+      const limit = Math.min(Number(req.query.limit || 30), 100);
+      const offset = Math.max(Number(req.query.offset || 0), 0);
+      const sort = req.query.sort === 'top' ? 'top' : 'newest';
+      const parentId = req.query.parentId ? String(req.query.parentId) : undefined;
+
+      const story = await resolvePostMeta(storyId);
+      if (!story || story.type !== 'story') {
+        throw new HttpError(404, 'Story not found', 'NOT_FOUND');
+      }
+
+      const [rows, totalComments] = await Promise.all([
+        InteractionModel.listComments(storyId, { parentId, sort, limit, offset }),
+        InteractionModel.countComments(storyId),
+      ]);
+      const summaries = await getUserSummaries(redis, rows.map((r) => String(r.author_id)));
+      res.json({
+        success: true,
+        totalComments,
+        comments: rows.map((r) => ({ ...r, author: summaries.get(String(r.author_id)) || null })),
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async deleteStoryComment(req: Request, res: Response, next: NextFunction) {
+    try {
+      const { storyId, commentId } = req.params;
+      const requesterId = req.user!.sub;
+      const story = await resolvePostMeta(storyId);
+      if (!story || story.type !== 'story') {
+        throw new HttpError(404, 'Story not found', 'NOT_FOUND');
+      }
+      const isStoryOwner = String(story.author_id) === requesterId;
+      const updated = await InteractionModel.deleteStoryComment(storyId, commentId, requesterId, isStoryOwner);
+      if (!updated) throw new HttpError(404, 'Comment not found', 'NOT_FOUND');
+      const totalComments = await InteractionModel.countComments(storyId);
+      res.json({ success: true, commentsCount: totalComments });
     } catch (err) {
       next(err);
     }

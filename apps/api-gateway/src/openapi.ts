@@ -306,6 +306,42 @@ export const openApiSpec = {
     },
     '/api/posts/{id}/view': { post: { tags: ['Posts, Stories & Media'], summary: 'Record unique view (Stories/Vision/Shorts/Posts) & return viewsCount + viewersCount', responses: { '200': { description: 'OK' } } } },
     '/api/posts/{id}/viewers': { get: { tags: ['Posts, Stories & Media'], summary: 'List unique viewers & count for a Story/Post (author-only for stories)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+    '/api/engagement/stories/{storyId}/comments': {
+      post: {
+        tags: ['Posts, Stories & Media'],
+        summary: 'Add a comment/reply on an active 24h story',
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['body'],
+                properties: {
+                  body: { type: 'string', example: 'Love this story!' },
+                  parentId: { type: 'string', format: 'uuid' },
+                },
+              },
+            },
+          },
+        },
+        responses: { '201': { description: 'Created' }, '404': { description: 'Story not found' }, '410': { description: 'Story expired' } },
+      },
+      get: {
+        tags: ['Posts, Stories & Media'],
+        summary: 'List comments & totalComments count on a story',
+        responses: { '200': { description: 'OK' }, '404': { description: 'Story not found' } },
+      },
+    },
+    '/api/engagement/stories/{storyId}/comments/{commentId}': {
+      delete: {
+        tags: ['Posts, Stories & Media'],
+        summary: 'Delete a story comment (comment author or story owner)',
+        security: [{ bearerAuth: [] }],
+        responses: { '200': { description: 'Deleted' }, '404': { description: 'Not found' } },
+      },
+    },
 
     // Notifications & Firebase Push (FCM)
     '/api/notifications': { get: { tags: ['Notifications & Push'], summary: 'List paginated notifications + unreadCount', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },

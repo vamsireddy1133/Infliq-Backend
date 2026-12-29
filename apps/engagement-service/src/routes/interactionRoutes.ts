@@ -25,6 +25,11 @@ router.delete('/comments/:commentId', authenticate, mainController.interaction.d
 router.post('/comments/:commentId/like', authenticate, mainController.interaction.likeComment);
 router.delete('/comments/:commentId/like', authenticate, mainController.interaction.unlikeComment);
 
+// Dedicated Story Comments / Replies
+router.post('/stories/:storyId/comments', authenticate, mainController.interaction.addStoryComment);
+router.get('/stories/:storyId/comments', mainController.interaction.listStoryComments);
+router.delete('/stories/:storyId/comments/:commentId', authenticate, mainController.interaction.deleteStoryComment);
+
 // Batch metrics & Tools -> "Your activity"
 router.post('/posts/metrics', optionalAuth(), mainController.interaction.batchMetrics);
 router.get('/activity', authenticate, mainController.interaction.myActivity);
