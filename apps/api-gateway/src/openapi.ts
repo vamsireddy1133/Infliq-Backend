@@ -34,6 +34,7 @@ export const openApiSpec = {
     '/api/auth/check-username': {
       get: {
         tags: ['Authentication'],
+        'x-new': true,
         summary: 'Check if a username is valid & available (returns suggestions if taken)',
         parameters: [
           {
@@ -167,6 +168,7 @@ export const openApiSpec = {
     '/api/auth/login/2fa/verify': {
       post: {
         tags: ['Authentication'],
+        'x-new': true,
         summary: 'Complete 2FA login challenge using challengeToken + 6-digit OTP code',
         requestBody: {
           required: true,
@@ -243,10 +245,10 @@ export const openApiSpec = {
     '/api/users/me/deactivate': { post: { tags: ['Profile & Settings'], summary: 'Temporarily deactivate account', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Deactivated' } } } },
     '/api/users/me/delete-request': {
       post: { tags: ['Profile & Settings'], summary: 'Schedule permanent account deletion (30-day grace)', security: [{ bearerAuth: [] }], responses: { '202': { description: 'Scheduled' } } },
-      delete: { tags: ['Profile & Settings'], summary: 'Cancel scheduled account deletion', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Cancelled' } } },
+      delete: { tags: ['Profile & Settings'], 'x-new': true, summary: 'Cancel scheduled account deletion', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Cancelled' } } },
     },
-    '/api/users/search': { get: { tags: ['Profile & Settings'], summary: 'Search active users by username or name (?q=...)', responses: { '200': { description: 'OK' } } } },
-    '/api/users/by-username/{username}': { get: { tags: ['Profile & Settings'], summary: 'Get public user profile by @username', responses: { '200': { description: 'OK' }, '404': { description: 'Not found' } } } },
+    '/api/users/search': { get: { tags: ['Profile & Settings'], 'x-new': true, summary: 'Search active users by username or name (?q=...)', responses: { '200': { description: 'OK' } } } },
+    '/api/users/by-username/{username}': { get: { tags: ['Profile & Settings'], 'x-new': true, summary: 'Get public user profile by @username', responses: { '200': { description: 'OK' }, '404': { description: 'Not found' } } } },
 
     // Social Graph Service (Service #2 — Mobile + Web Figma aligned)
     '/api/social/follow/{targetUserId}': {
@@ -337,11 +339,12 @@ export const openApiSpec = {
       get: { tags: ['Posts, Stories & Media'], summary: 'List posts with filters (type, feedChannel, communityId, authorId, category)', responses: { '200': { description: 'OK' } } },
     },
     '/api/posts/stories': { get: { tags: ['Posts, Stories & Media'], summary: 'List active 24h stories (own + following, sorted unseen-first with hasSeen)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
-    '/api/posts/stories/archive': { get: { tags: ['Posts, Stories & Media'], summary: 'List owner expired/archived stories (Story Archive)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
-    '/api/posts/search': { get: { tags: ['Posts, Stories & Media'], summary: 'Search public posts by caption, title, hashtag, or location (?q=...)', responses: { '200': { description: 'OK' } } } },
+    '/api/posts/stories/archive': { get: { tags: ['Posts, Stories & Media'], 'x-new': true, summary: 'List owner expired/archived stories (Story Archive)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+    '/api/posts/search': { get: { tags: ['Posts, Stories & Media'], 'x-new': true, summary: 'Search public posts by caption, title, hashtag, or location (?q=...)', responses: { '200': { description: 'OK' } } } },
     '/api/search': {
       get: {
         tags: ['Feeds'],
+        'x-new': true,
         summary: 'Unified Global Search across users, posts & communities (?q=...&type=all|users|posts|communities)',
         parameters: [
           { name: 'q', in: 'query', required: true, schema: { type: 'string', example: 'travel' } },
@@ -364,6 +367,7 @@ export const openApiSpec = {
     '/api/engagement/stories/{storyId}/comments': {
       post: {
         tags: ['Posts, Stories & Media'],
+        'x-new': true,
         summary: 'Add a comment/reply on an active 24h story',
         security: [{ bearerAuth: [] }],
         requestBody: {
@@ -385,6 +389,7 @@ export const openApiSpec = {
       },
       get: {
         tags: ['Posts, Stories & Media'],
+        'x-new': true,
         summary: 'List comments & totalComments count on a story',
         responses: { '200': { description: 'OK' }, '404': { description: 'Story not found' } },
       },
@@ -392,6 +397,7 @@ export const openApiSpec = {
     '/api/engagement/stories/{storyId}/comments/{commentId}': {
       delete: {
         tags: ['Posts, Stories & Media'],
+        'x-new': true,
         summary: 'Delete a story comment (comment author or story owner)',
         security: [{ bearerAuth: [] }],
         responses: { '200': { description: 'Deleted' }, '404': { description: 'Not found' } },

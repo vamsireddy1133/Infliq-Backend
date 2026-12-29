@@ -1,7 +1,7 @@
-import { Router } from 'express';
+import express, { Router } from 'express';
 import { createProxyMiddleware } from 'http-proxy-middleware';
 import swaggerUi from 'swagger-ui-express';
-import { logger, serviceTargets } from '../config';
+import { logger, redis, serviceTargets } from '../config';
 import { authRateLimiter, writeRateLimiter } from '../middlewares';
 import { openApiSpec } from '../openapi';
 import { INFLIQ_LOGO_SVG, INFLIQ_SWAGGER_CSS, INFLIQ_SWAGGER_JS } from '../swaggerTheme';
@@ -14,6 +14,44 @@ mainRoutes.get('/docs/infliq-logo.svg', (_req, res) => {
 });
 mainRoutes.get('/docs/infliq-search.js', (_req, res) => {
   res.type('application/javascript').send(INFLIQ_SWAGGER_JS);
+});
+
+const DOCS_STATUS_HASH = 'infliq:docs:api-status';
+
+mainRoutes.get('/docs/api-status', async (_req, res) => {
+  try {
+    const raw = await redis.hgetall(DOCS_STATUS_HASH);
+    const statuses: Record<string, { web: boolean; app: boolean }> = {};
+    for (const [k, v] of Object.entries(raw || {})) {
+      try {
+        statuses[k] = JSON.parse(v) as { web: boolean; app: boolean };
+      } catch {
+        // ignore malformed entry
+      }
+    }
+    res.json({ success: true, statuses });
+  } catch {
+    res.json({ success: true, statuses: {} });
+  }
+});
+
+mainRoutes.post('/docs/api-status', express.json({ limit: '16kb' }), async (req, res) => {
+  const key = String(req.body?.key || '').trim();
+  const target = req.body?.target === 'web' || req.body?.target === 'app' ? req.body.target : null;
+  const done = Boolean(req.body?.done);
+  if (!key || !target) {
+    res.status(400).json({ success: false, error: 'key and target (web | app) are required' });
+    return;
+  }
+  try {
+    const existingRaw = await redis.hget(DOCS_STATUS_HASH, key);
+    const current = existingRaw ? (JSON.parse(existingRaw) as { web?: boolean; app?: boolean }) : {};
+    const next = { web: Boolean(current.web), app: Boolean(current.app), [target]: done };
+    await redis.hset(DOCS_STATUS_HASH, key, JSON.stringify(next));
+    res.json({ success: true, key, status: next });
+  } catch {
+    res.status(500).json({ success: false, error: 'Failed to save API status' });
+  }
 });
 mainRoutes.use(
   '/docs',

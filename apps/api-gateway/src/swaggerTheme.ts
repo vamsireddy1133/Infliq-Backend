@@ -333,6 +333,73 @@ export const INFLIQ_SWAGGER_CSS = `
     border-color: #0F172A !important;
     border-radius: 9px !important;
   }
+
+  /* NEW tag & Read Web / Read App implementation tracker pills */
+  .infliq-new-filter-btn {
+    height: 36px;
+    padding: 0 12px;
+    border-radius: 10px;
+    border: 1px solid #DDD6FE;
+    background: #F5F3FF;
+    color: #5B21B6;
+    font-size: 12.5px;
+    font-weight: 700;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: all 0.15s ease;
+  }
+  .infliq-new-filter-btn:hover {
+    background: #EDE9FE;
+  }
+  .infliq-new-filter-btn.active {
+    background: #5B21B6;
+    color: #FFFFFF;
+    border-color: #5B21B6;
+  }
+  .infliq-row-badges {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-left: auto;
+    margin-right: 10px;
+    flex-shrink: 0;
+  }
+  .infliq-badge-new {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: #EDE9FE;
+    border: 1px solid #C4B5FD;
+    color: #5B21B6;
+    font-size: 10.5px;
+    font-weight: 800;
+    letter-spacing: 0.4px;
+    text-transform: uppercase;
+  }
+  .infliq-read-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    border: 1px solid #CBD5E1;
+    background: #FFFFFF;
+    color: #475569;
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+  .infliq-read-btn:hover {
+    border-color: #94A3B8;
+    background: #F8FAFC;
+  }
+  .infliq-read-btn.done {
+    background: #DCFCE7;
+    border-color: #86EFAC;
+    color: #166534;
+  }
 `;
 
 export const INFLIQ_SWAGGER_JS = `
@@ -340,7 +407,100 @@ export const INFLIQ_SWAGGER_JS = `
   var SEARCH_SVG = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>';
   var cachedSpec = null;
   var tagCounts = {};
+  var newOpKeys = {};
+  var apiStatuses = {};
+  var showOnlyNew = false;
   var totalApis = 0;
+
+  function fetchApiStatuses() {
+    return fetch('/docs/api-status')
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        apiStatuses = (data && data.statuses) || {};
+      })
+      .catch(function () {});
+  }
+
+  function saveApiStatus(key, target, done) {
+    if (!apiStatuses[key]) apiStatuses[key] = { web: false, app: false };
+    apiStatuses[key][target] = done;
+    return fetch('/docs/api-status', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key: key, target: target, done: done }),
+    }).catch(function () {});
+  }
+
+  function decorateOperationRows() {
+    var ops = document.querySelectorAll('.swagger-ui .opblock');
+    ops.forEach(function (op) {
+      var summary = op.querySelector('.opblock-summary');
+      var methodEl = op.querySelector('.opblock-summary-method');
+      var pathEl = op.querySelector('.opblock-summary-path');
+      if (!summary || !methodEl || !pathEl) return;
+
+      var method = (methodEl.textContent || '').trim().toUpperCase();
+      var path = (pathEl.getAttribute('data-path') || pathEl.textContent || '').trim();
+      var opKey = method + ' ' + path;
+      var isNew = Boolean(newOpKeys[opKey]);
+      if (!isNew) return;
+
+      var wrap = summary.querySelector('.infliq-row-badges');
+      if (!wrap) {
+        wrap = document.createElement('span');
+        wrap.className = 'infliq-row-badges';
+        wrap.addEventListener('click', function (e) { e.stopPropagation(); });
+
+        var newPill = document.createElement('span');
+        newPill.className = 'infliq-badge-new';
+        newPill.textContent = 'NEW';
+
+        var webBtn = document.createElement('button');
+        webBtn.type = 'button';
+        webBtn.className = 'infliq-read-btn';
+        webBtn.setAttribute('data-target', 'web');
+
+        var appBtn = document.createElement('button');
+        appBtn.type = 'button';
+        appBtn.className = 'infliq-read-btn';
+        appBtn.setAttribute('data-target', 'app');
+
+        function syncBtns() {
+          var st = apiStatuses[opKey] || { web: false, app: false };
+          webBtn.classList.toggle('done', Boolean(st.web));
+          webBtn.textContent = st.web ? '✓ Web Done' : 'Read Web';
+          appBtn.classList.toggle('done', Boolean(st.app));
+          appBtn.textContent = st.app ? '✓ App Done' : 'Read App';
+          newPill.style.display = st.web && st.app ? 'none' : 'inline-flex';
+        }
+
+        webBtn.addEventListener('click', function (e) {
+          e.stopPropagation();
+          e.preventDefault();
+          var cur = Boolean((apiStatuses[opKey] || {}).web);
+          saveApiStatus(opKey, 'web', !cur);
+          syncBtns();
+        });
+
+        appBtn.addEventListener('click', function (e) {
+          e.stopPropagation();
+          e.preventDefault();
+          var cur = Boolean((apiStatuses[opKey] || {}).app);
+          saveApiStatus(opKey, 'app', !cur);
+          syncBtns();
+        });
+
+        wrap.appendChild(newPill);
+        wrap.appendChild(webBtn);
+        wrap.appendChild(appBtn);
+        syncBtns();
+
+        var arrow = summary.querySelector('.opblock-control-arrow');
+        if (arrow) summary.insertBefore(wrap, arrow);
+        else summary.appendChild(wrap);
+      }
+    });
+  }
 
   function formatServerDropdown() {
     var options = document.querySelectorAll('.swagger-ui .servers select option');
@@ -353,6 +513,7 @@ export const INFLIQ_SWAGGER_JS = `
 
   function decorateModuleCards() {
     formatServerDropdown();
+    decorateOperationRows();
     var sections = document.querySelectorAll('.opblock-tag-section');
     sections.forEach(function (sec) {
       var tagBtn = sec.querySelector('.opblock-tag');
@@ -444,6 +605,7 @@ export const INFLIQ_SWAGGER_JS = `
           '<input id="infliq-api-search" type="search" placeholder="Search all APIs (e.g. login, story, viewers, upload, notifications)..." autocomplete="off" />' +
           '<span id="infliq-search-count">Loading...</span>' +
         '</div>' +
+        '<button id="infliq-new-filter" type="button" class="infliq-new-filter-btn">New APIs (0)</button>' +
       '</div>';
 
     var noResults = document.createElement('div');
@@ -456,18 +618,28 @@ export const INFLIQ_SWAGGER_JS = `
     var input = document.getElementById('infliq-api-search');
     var countBadge = document.getElementById('infliq-search-count');
     var termEl = document.getElementById('infliq-search-term');
+    var newFilterBtn = document.getElementById('infliq-new-filter');
 
-    fetch('/docs/openapi.json')
-      .then(function (r) { return r.json(); })
-      .then(function (spec) {
+    Promise.all([
+      fetch('/docs/openapi.json').then(function (r) { return r.json(); }),
+      fetchApiStatuses(),
+    ])
+      .then(function (results) {
+        var spec = results[0];
         cachedSpec = spec;
         tagCounts = {};
+        newOpKeys = {};
         totalApis = 0;
+        var newCount = 0;
         Object.keys(spec.paths || {}).forEach(function (p) {
           var methods = spec.paths[p] || {};
           Object.keys(methods).forEach(function (m) {
             totalApis++;
             var op = methods[m] || {};
+            if (op['x-new']) {
+              newOpKeys[m.toUpperCase() + ' ' + p] = true;
+              newCount++;
+            }
             var tags = Array.isArray(op.tags) && op.tags.length ? op.tags : ['System'];
             tags.forEach(function (t) {
               var k = String(t).trim().toLowerCase();
@@ -476,11 +648,58 @@ export const INFLIQ_SWAGGER_JS = `
           });
         });
         countBadge.textContent = totalApis + ' APIs';
+        if (newFilterBtn) newFilterBtn.textContent = 'New APIs (' + newCount + ')';
         decorateModuleCards();
       })
       .catch(function () {
         countBadge.textContent = 'Ready';
       });
+
+    if (newFilterBtn) {
+      newFilterBtn.addEventListener('click', function () {
+        showOnlyNew = !showOnlyNew;
+        newFilterBtn.classList.toggle('active', showOnlyNew);
+        var sections = Array.from(document.querySelectorAll('.opblock-tag-section'));
+        if (!showOnlyNew) {
+          sections.forEach(function (sec) {
+            sec.style.display = '';
+            sec.querySelectorAll('.opblock').forEach(function (op) { op.style.display = ''; });
+          });
+          return;
+        }
+        var tagsWithNew = {};
+        if (cachedSpec && cachedSpec.paths) {
+          Object.keys(cachedSpec.paths).forEach(function (p) {
+            var methods = cachedSpec.paths[p] || {};
+            Object.keys(methods).forEach(function (m) {
+              var op = methods[m] || {};
+              if (op['x-new']) {
+                (op.tags || ['System']).forEach(function (t) { tagsWithNew[String(t).trim().toLowerCase()] = true; });
+              }
+            });
+          });
+        }
+        sections.forEach(function (sec) {
+          var tagBtn = sec.querySelector('.opblock-tag');
+          var tagName = tagBtn ? (tagBtn.getAttribute('data-tag') || '').trim().toLowerCase() : '';
+          if (tagsWithNew[tagName]) {
+            sec.style.display = '';
+            if (!sec.classList.contains('is-open') && tagBtn) tagBtn.click();
+            setTimeout(function () {
+              decorateModuleCards();
+              sec.querySelectorAll('.opblock').forEach(function (op) {
+                var mEl = op.querySelector('.opblock-summary-method');
+                var pEl = op.querySelector('.opblock-summary-path');
+                var k = (mEl ? mEl.textContent.trim().toUpperCase() : '') + ' ' + (pEl ? (pEl.getAttribute('data-path') || pEl.textContent).trim() : '');
+                op.style.display = newOpKeys[k] ? '' : 'none';
+              });
+            }, 60);
+          } else {
+            sec.style.display = 'none';
+          }
+        });
+      });
+    }
 
     // Keep badges, internal module search bars, and Production server label synced as Swagger UI re-renders
     var observer = new MutationObserver(function () {
