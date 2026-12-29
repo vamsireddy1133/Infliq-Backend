@@ -173,7 +173,7 @@ export const adminOpsController = {
           name: 'Deleted User',
           bio: '',
           avatar: null,
-          location: null,
+          location: '',
           password_hash: randomHash,
           account_status: 'deleted',
           is_verified: false,
