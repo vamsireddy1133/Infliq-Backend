@@ -778,6 +778,62 @@ export const openApiSpec = {
     },
 
     // Public Settings View APIs (Mobile App & Web /settings)
+    '/api/admin/content/app-config': {
+      get: { tags: ['Admin'], 'x-new': true, summary: 'Get App Config (maintenance mode + Android/iOS min & latest version + store URLs)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
+      patch: { tags: ['Admin'], 'x-new': true, summary: 'Update App Config (maintenanceMode, maintenanceMessage, androidMinVersion, androidLatestVersion, iosMinVersion, iosLatestVersion, playStoreUrl, appStoreUrl)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Updated' } } },
+    },
+    '/api/admin/content/banners': {
+      get: { tags: ['Admin'], 'x-new': true, summary: 'List in-app announcement banners', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
+      post: { tags: ['Admin'], 'x-new': true, summary: 'Create in-app announcement banner (platform all|web|mobile, severity, schedule)', security: [{ bearerAuth: [] }], responses: { '201': { description: 'Created' } } },
+    },
+    '/api/admin/content/banners/{id}': {
+      patch: { tags: ['Admin'], 'x-new': true, summary: 'Update an in-app banner', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Updated' } } },
+      delete: { tags: ['Admin'], 'x-new': true, summary: 'Delete an in-app banner', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Deleted' } } },
+    },
+    '/api/admin/support/tickets': {
+      get: {
+        tags: ['Admin'],
+        'x-new': true,
+        summary: 'Support tickets inbox (?status=all|open|in_progress|resolved|closed&q=&limit=&offset=) with per-status counts',
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: 'status', in: 'query', schema: { type: 'string', example: 'open' } },
+          { name: 'q', in: 'query', schema: { type: 'string' } },
+        ],
+        responses: { '200': { description: 'OK' } },
+      },
+    },
+    '/api/admin/support/tickets/{id}': { patch: { tags: ['Admin'], 'x-new': true, summary: 'Reply to / change status of a support ticket (status, adminReply). User sees adminReply in GET /api/support/tickets', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Updated' } } } },
+    '/api/admin/account-requests/deletions': { get: { tags: ['Admin'], 'x-new': true, summary: 'Account deletion request queue (?status=scheduled|cancelled|completed|all)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+    '/api/admin/account-requests/deletions/{id}': { patch: { tags: ['Admin'], 'x-new': true, summary: 'Process deletion request: action=cancel (restore account) or action=execute (anonymize account, revoke sessions)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+    '/api/admin/account-requests/exports': { get: { tags: ['Admin'], 'x-new': true, summary: 'Data export request queue (?status=queued|processing|ready|failed|all)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+    '/api/admin/account-requests/exports/{id}': { patch: { tags: ['Admin'], 'x-new': true, summary: 'Update export request status (ready requires downloadUrl)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Updated' } } } },
+
+    // Public Settings View APIs (Mobile App & Web /settings)
+    '/api/content/app-config': {
+      get: {
+        tags: ['Profile & Settings'],
+        'x-new': true,
+        summary: 'Public app config: maintenance flag + force/optional update check (?platform=android|ios&version=1.0.0 returns updateRequired/updateAvailable)',
+        parameters: [
+          { name: 'platform', in: 'query', schema: { type: 'string', example: 'android' } },
+          { name: 'version', in: 'query', schema: { type: 'string', example: '1.0.0' } },
+        ],
+        responses: { '200': { description: 'OK' } },
+      },
+    },
+    '/api/content/banners': {
+      get: {
+        tags: ['Profile & Settings'],
+        'x-new': true,
+        summary: 'Public active in-app announcement banners (?platform=web|mobile)',
+        parameters: [{ name: 'platform', in: 'query', schema: { type: 'string', example: 'mobile' } }],
+        responses: { '200': { description: 'OK' } },
+      },
+    },
+    '/legal': { get: { tags: ['Profile & Settings'], 'x-new': true, summary: 'Public HTML page listing all policies (use as Play Store / App Store legal URL)', responses: { '200': { description: 'HTML' } } } },
+    '/legal/{slug}': { get: { tags: ['Profile & Settings'], 'x-new': true, summary: 'Public HTML policy page, e.g. /legal/privacy-policy, /legal/child-safety-policy, /legal/account-deletion-policy', responses: { '200': { description: 'HTML' } } } },
+    '/delete-account': { get: { tags: ['Profile & Settings'], 'x-new': true, summary: 'Public HTML account deletion page (Google Play Data safety deletion URL)', responses: { '200': { description: 'HTML' } } } },
     '/api/content/settings': { get: { tags: ['Profile & Settings'], 'x-new': true, summary: 'Public bundle for /settings (About INFLIQ, Policies, FAQs & Help Topics in 1 call)', responses: { '200': { description: 'OK' } } } },
     '/api/content/policies': { get: { tags: ['Profile & Settings'], 'x-new': true, summary: 'Public list of published legal policies (Privacy Policy, Terms of Use, Community Guidelines, Cookies, Licenses)', responses: { '200': { description: 'OK' } } } },
     '/api/content/policies/{slug}': { get: { tags: ['Profile & Settings'], 'x-new': true, summary: 'Public view single policy by slug (e.g. privacy-policy, terms-of-use, community-guidelines)', responses: { '200': { description: 'OK' } } } },

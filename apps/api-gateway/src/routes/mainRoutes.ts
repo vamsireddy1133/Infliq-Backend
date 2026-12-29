@@ -223,6 +223,8 @@ mountProxy('/api/feed', serviceTargets.feed);
 mountProxy('/api/engagement', serviceTargets.engagement);
 mountProxy('/api/admin', serviceTargets.admin);
 mountProxy('/api/content', serviceTargets.admin);
+mountProxy('/legal', serviceTargets.admin);
+mountProxy('/delete-account', serviceTargets.admin);
 mountProxy('/api/payments', serviceTargets.payments);
 mountProxy('/api/notifications', serviceTargets.notifications);
 

@@ -151,6 +151,9 @@ async function completeUserLogin(
   res: Response,
   extra: Record<string, unknown> = {}
 ) {
+  if (user.account_status === 'deleted') {
+    throw new HttpError(403, 'This account has been deleted', 'ACCOUNT_DELETED');
+  }
   if (user.account_status === 'banned' || user.account_status === 'suspended') {
     throw new HttpError(403, `Account is ${user.account_status}`, 'ACCOUNT_RESTRICTED');
   }

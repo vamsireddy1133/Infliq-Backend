@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { adminConsoleController } from '../controllers/adminConsoleController';
 import { mainController } from '../controllers/mainController';
+import { opsController } from '../controllers/opsController';
 import { settingsContentController } from '../controllers/settingsContentController';
 import { requireAdmin } from '../middlewares';
 
@@ -71,5 +72,21 @@ router.delete('/content/help-topics/:id', requireAdmin, settingsContentControlle
 
 router.get('/content/about', requireAdmin, settingsContentController.getAboutAdmin);
 router.patch('/content/about', requireAdmin, settingsContentController.updateAbout);
+
+// App Config (maintenance mode / force update) & In-App Banners
+router.get('/content/app-config', requireAdmin, opsController.getConfigAdmin);
+router.patch('/content/app-config', requireAdmin, opsController.updateConfig);
+router.get('/content/banners', requireAdmin, opsController.listBannersAdmin);
+router.post('/content/banners', requireAdmin, opsController.createBanner);
+router.patch('/content/banners/:id', requireAdmin, opsController.updateBanner);
+router.delete('/content/banners/:id', requireAdmin, opsController.deleteBanner);
+
+// Support Tickets Inbox, Account Deletion & Data Export Queues
+router.get('/support/tickets', requireAdmin, opsController.listTickets);
+router.patch('/support/tickets/:id', requireAdmin, opsController.updateTicket);
+router.get('/account-requests/deletions', requireAdmin, opsController.listDeletionRequests);
+router.patch('/account-requests/deletions/:id', requireAdmin, opsController.processDeletionRequest);
+router.get('/account-requests/exports', requireAdmin, opsController.listExportRequests);
+router.patch('/account-requests/exports/:id', requireAdmin, opsController.updateExportRequest);
 
 export default router;
