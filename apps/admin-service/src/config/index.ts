@@ -25,6 +25,7 @@ export const DATABASE_URL =
 
 export const ADMIN_JWT_SECRET = resolveAdminJwtSecret();
 export const AUTH_SERVICE_URL = process.env.AUTH_SERVICE_URL || 'http://localhost:3001';
+export const SOCIAL_SERVICE_URL = process.env.SOCIAL_SERVICE_URL || 'http://localhost:3002';
 export const POSTS_SERVICE_URL = process.env.POSTS_SERVICE_URL || 'http://localhost:3003';
 export const ENGAGEMENT_SERVICE_URL = process.env.ENGAGEMENT_SERVICE_URL || 'http://localhost:3005';
 export const INTERNAL_TOKEN = getInternalServiceToken();

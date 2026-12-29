@@ -286,6 +286,7 @@ services:
       JWT_SECRET: ${JWT_SECRET}
       ADMIN_JWT_SECRET: ${ADMIN_JWT_SECRET}
       AUTH_SERVICE_URL: http://auth-user-service:3001
+      SOCIAL_SERVICE_URL: http://social-graph-service:3002
       ENGAGEMENT_SERVICE_URL: http://engagement-service:3005
       POSTS_SERVICE_URL: http://post-media-service:3003
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN}

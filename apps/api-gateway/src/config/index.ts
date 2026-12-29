@@ -6,6 +6,7 @@ import { createLogger, createRedisClient } from '@infliq/shared';
 
 const DEFAULT_PROD_ORIGIN_PATTERNS = [
   /^https:\/\/infliq-live(?:-[a-z0-9-]+)?\.vercel\.app$/i,
+  /^https:\/\/infliq-admin(?:-[a-z0-9-]+)?\.vercel\.app$/i,
   /^https:\/\/16\.112\.220\.169\.sslip\.io$/i,
   /^http:\/\/localhost:\d+$/i,
   /^http:\/\/127\.0\.0\.1:\d+$/i,
