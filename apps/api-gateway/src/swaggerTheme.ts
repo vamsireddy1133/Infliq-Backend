@@ -541,7 +541,7 @@ export const INFLIQ_SWAGGER_JS = `
         }
       }
     }
-    return lines.join('\n');
+    return lines.join('\\n');
   }
 
   function buildSingleApiPrompt(method, path) {
@@ -563,7 +563,7 @@ export const INFLIQ_SWAGGER_JS = `
       '2. Handle loading, empty, success, and error states (show inline field validation errors and toast/banner messages for server errors).',
       '3. Attach Authorization: Bearer <accessToken> if required and handle 401 token refresh cleanly.',
       '4. Match the existing INFLIQ UI design system and do not hardcode mock/dummy data.',
-    ].join('\n');
+    ].join('\\n');
   }
 
   function buildSectionPrompt(rawTag) {
@@ -588,7 +588,7 @@ export const INFLIQ_SWAGGER_JS = `
     lines.push('2. Handle loading states, empty states, pagination, and clear inline/toast error handling for every API call.');
     lines.push('3. Keep request/response contracts strictly aligned with the endpoints above and maintain feature parity across Web & Mobile.');
     lines.push('4. Do not break existing working flows; verify every screen end-to-end against ' + baseUrl + '.');
-    return lines.join('\n');
+    return lines.join('\\n');
   }
 
   function getPendingNewCountForTag(tagKey) {
