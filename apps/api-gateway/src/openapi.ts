@@ -144,7 +144,7 @@ export const openApiSpec = {
     '/api/auth/login': {
       post: {
         tags: ['Authentication'],
-        summary: 'Login with username, email, or mobile + rememberMe',
+        summary: 'Login with username, email, or mobile + rememberMe (returns 2FA challenge if enabled)',
         requestBody: {
           required: true,
           content: {
@@ -156,6 +156,28 @@ export const openApiSpec = {
                   identifier: { type: 'string', example: 'vamsireddy' },
                   password: { type: 'string', example: 'Vamsi@12345' },
                   rememberMe: { type: 'boolean', example: true },
+                },
+              },
+            },
+          },
+        },
+        responses: { '200': { description: 'OK' } },
+      },
+    },
+    '/api/auth/login/2fa/verify': {
+      post: {
+        tags: ['Authentication'],
+        summary: 'Complete 2FA login challenge using challengeToken + 6-digit OTP code',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['challengeToken', 'code'],
+                properties: {
+                  challengeToken: { type: 'string' },
+                  code: { type: 'string', example: '123456' },
                 },
               },
             },
@@ -219,7 +241,12 @@ export const openApiSpec = {
       get: { tags: ['Profile & Settings'], summary: 'List data export requests', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
     },
     '/api/users/me/deactivate': { post: { tags: ['Profile & Settings'], summary: 'Temporarily deactivate account', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Deactivated' } } } },
-    '/api/users/me/delete-request': { post: { tags: ['Profile & Settings'], summary: 'Schedule permanent account deletion (30-day grace)', security: [{ bearerAuth: [] }], responses: { '202': { description: 'Scheduled' } } } },
+    '/api/users/me/delete-request': {
+      post: { tags: ['Profile & Settings'], summary: 'Schedule permanent account deletion (30-day grace)', security: [{ bearerAuth: [] }], responses: { '202': { description: 'Scheduled' } } },
+      delete: { tags: ['Profile & Settings'], summary: 'Cancel scheduled account deletion', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Cancelled' } } },
+    },
+    '/api/users/search': { get: { tags: ['Profile & Settings'], summary: 'Search active users by username or name (?q=...)', responses: { '200': { description: 'OK' } } } },
+    '/api/users/by-username/{username}': { get: { tags: ['Profile & Settings'], summary: 'Get public user profile by @username', responses: { '200': { description: 'OK' }, '404': { description: 'Not found' } } } },
 
     // Social Graph Service (Service #2 — Mobile + Web Figma aligned)
     '/api/social/follow/{targetUserId}': {
@@ -309,7 +336,20 @@ export const openApiSpec = {
       },
       get: { tags: ['Posts, Stories & Media'], summary: 'List posts with filters (type, feedChannel, communityId, authorId, category)', responses: { '200': { description: 'OK' } } },
     },
-    '/api/posts/stories': { get: { tags: ['Posts, Stories & Media'], summary: 'List active 24h stories', responses: { '200': { description: 'OK' } } } },
+    '/api/posts/stories': { get: { tags: ['Posts, Stories & Media'], summary: 'List active 24h stories (own + following, sorted unseen-first with hasSeen)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+    '/api/posts/stories/archive': { get: { tags: ['Posts, Stories & Media'], summary: 'List owner expired/archived stories (Story Archive)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+    '/api/posts/search': { get: { tags: ['Posts, Stories & Media'], summary: 'Search public posts by caption, title, hashtag, or location (?q=...)', responses: { '200': { description: 'OK' } } } },
+    '/api/search': {
+      get: {
+        tags: ['Feeds'],
+        summary: 'Unified Global Search across users, posts & communities (?q=...&type=all|users|posts|communities)',
+        parameters: [
+          { name: 'q', in: 'query', required: true, schema: { type: 'string', example: 'travel' } },
+          { name: 'type', in: 'query', required: false, schema: { type: 'string', enum: ['all', 'users', 'posts', 'communities'] } },
+        ],
+        responses: { '200': { description: 'OK' } },
+      },
+    },
     '/api/posts/shorts': { get: { tags: ['Posts, Stories & Media'], summary: 'List short vertical videos', responses: { '200': { description: 'OK' } } } },
     '/api/posts/vision': { get: { tags: ['Posts, Stories & Media'], summary: 'List Vision long-form videos', responses: { '200': { description: 'OK' } } } },
     '/api/posts/ghost-notes': { get: { tags: ['Posts, Stories & Media'], summary: 'List Ghost Notes', responses: { '200': { description: 'OK' } } } },

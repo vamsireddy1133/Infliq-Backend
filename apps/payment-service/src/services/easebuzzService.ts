@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import { timingSafeEqualStr } from '@infliq/shared';
 import {
   EASEBUZZ_BASE_URL,
   EASEBUZZ_FURL,
@@ -30,7 +31,10 @@ export function generateEasebuzzInitiateHash(params: {
 }
 
 export function verifyEasebuzzReverseHash(body: Record<string, unknown>): boolean {
-  if (!EASEBUZZ_KEY || !EASEBUZZ_SALT) return true; // Dev fallback when keys are unset
+  if (!EASEBUZZ_KEY || !EASEBUZZ_SALT) {
+    // Fail closed in production when payment keys are unset
+    return process.env.NODE_ENV !== 'production';
+  }
   const receivedHash = String(body.hash || '');
   if (!receivedHash) return false;
 
@@ -58,7 +62,7 @@ export function verifyEasebuzzReverseHash(body: Record<string, unknown>): boolea
   ].join('|');
 
   const expected = crypto.createHash('sha512').update(raw).digest('hex');
-  return expected === receivedHash;
+  return timingSafeEqualStr(expected, receivedHash);
 }
 
 export async function initiateEasebuzzPayment(params: {

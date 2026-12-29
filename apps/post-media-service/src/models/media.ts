@@ -1,11 +1,30 @@
 import { z } from 'zod';
 import { db } from '../config';
 
-export const presignSchema = z.object({
-  kind: z.enum(['image', 'video']),
-  mimeType: z.string().min(3).max(100),
-  sizeBytes: z.number().int().positive().max(500 * 1024 * 1024),
-});
+const ALLOWED_IMAGE_MIMES = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/heic', 'image/heif']);
+const ALLOWED_VIDEO_MIMES = new Set(['video/mp4', 'video/quicktime', 'video/webm']);
+const MAX_IMAGE_BYTES = 25 * 1024 * 1024; // 25 MB
+const MAX_VIDEO_BYTES = 500 * 1024 * 1024; // 500 MB
+
+export const presignSchema = z
+  .object({
+    kind: z.enum(['image', 'video']),
+    mimeType: z.string().min(3).max(100),
+    sizeBytes: z.number().int().positive().max(MAX_VIDEO_BYTES),
+  })
+  .superRefine((val, ctx) => {
+    const mime = val.mimeType.trim().toLowerCase();
+    if (val.kind === 'image') {
+      if (!ALLOWED_IMAGE_MIMES.has(mime)) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['mimeType'], message: 'Unsupported image MIME type' });
+      }
+      if (val.sizeBytes > MAX_IMAGE_BYTES) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['sizeBytes'], message: 'Image exceeds 25 MB limit' });
+      }
+    } else if (!ALLOWED_VIDEO_MIMES.has(mime)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['mimeType'], message: 'Unsupported video MIME type' });
+    }
+  });
 
 export const mediaStatusSchema = z.object({
   status: z.enum(['processing', 'ready', 'failed']),

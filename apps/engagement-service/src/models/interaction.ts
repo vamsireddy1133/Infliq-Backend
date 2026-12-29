@@ -21,13 +21,15 @@ export const batchMetricsSchema = z.object({
 });
 
 export const InteractionModel = {
-  async like(postId: string, userId: string): Promise<number> {
+  async like(postId: string, userId: string): Promise<{ likesCount: number; isNewLike: boolean }> {
     const inserted = await db('post_likes')
       .insert({ post_id: postId, user_id: userId })
       .onConflict(['post_id', 'user_id'])
       .ignore()
       .returning('post_id');
-    return adjustCachedMetric(postId, 'likes_count', inserted.length > 0 ? 1 : 0);
+    const isNewLike = inserted.length > 0;
+    const likesCount = await adjustCachedMetric(postId, 'likes_count', isNewLike ? 1 : 0);
+    return { likesCount, isNewLike };
   },
 
   async unlike(postId: string, userId: string): Promise<number> {
@@ -76,6 +78,10 @@ export const InteractionModel = {
     return { share, sharesCount };
   },
 
+  findCommentById(commentId: string) {
+    return db('comments').where({ id: commentId, status: 'active' }).first();
+  },
+
   async addComment(postId: string, authorId: string, body: string, parentId?: string) {
     const [comment] = await db('comments')
       .insert({ post_id: postId, author_id: authorId, parent_id: parentId || null, body })
@@ -86,13 +92,42 @@ export const InteractionModel = {
 
   listComments(postId: string, params: { parentId?: string | null; sort: 'top' | 'newest'; limit: number; offset: number }) {
     const query = db('comments').where({ post_id: postId, status: 'active' });
-    if (params.parentId !== undefined) {
-      if (params.parentId === null) query.whereNull('parent_id');
-      else query.where({ parent_id: params.parentId });
+    if (params.parentId === null) {
+      query.whereNull('parent_id');
+    } else if (params.parentId !== undefined) {
+      query.where({ parent_id: params.parentId });
     }
     if (params.sort === 'top') query.orderBy('likes_count', 'desc').orderBy('created_at', 'desc');
     else query.orderBy('created_at', 'desc');
     return query.limit(params.limit).offset(params.offset);
+  },
+
+  async getRepliesCountsBatch(commentIds: string[]): Promise<Map<string, number>> {
+    const map = new Map<string, number>();
+    if (commentIds.length === 0) return map;
+    const rows = await db('comments')
+      .select('parent_id')
+      .count('* as cnt')
+      .where({ status: 'active' })
+      .whereIn('parent_id', commentIds)
+      .groupBy('parent_id');
+    for (const r of rows as Array<{ parent_id: string; cnt: string | number }>) {
+      map.set(String(r.parent_id), Number(r.cnt || 0));
+    }
+    return map;
+  },
+
+  async getLikedCommentIds(commentIds: string[], viewerId?: string): Promise<Set<string>> {
+    const set = new Set<string>();
+    if (!viewerId || commentIds.length === 0) return set;
+    const rows = await db('comment_likes')
+      .select('comment_id')
+      .where({ user_id: viewerId })
+      .whereIn('comment_id', commentIds);
+    for (const r of rows as Array<{ comment_id: string }>) {
+      set.add(String(r.comment_id));
+    }
+    return set;
   },
 
   async countComments(postId: string): Promise<number> {
@@ -100,30 +135,41 @@ export const InteractionModel = {
     return Number(row?.cnt || 0);
   },
 
-  async deleteComment(commentId: string, authorId: string) {
-    const [removed] = await db('comments')
-      .where({ id: commentId, author_id: authorId, status: 'active' })
-      .update({ status: 'removed', updated_at: db.fn.now() })
-      .returning(['id', 'post_id']);
-    if (removed) {
-      await adjustCachedMetric(String(removed.post_id), 'comments_count', -1);
-    }
-    return removed ? 1 : 0;
+  async deleteCommentWithCascade(commentId: string, requesterId: string, isPostOwner: boolean) {
+    return db.transaction(async (trx) => {
+      const query = trx('comments').where({ id: commentId, status: 'active' });
+      if (!isPostOwner) query.andWhere({ author_id: requesterId });
+      const [removed] = await query.update({ status: 'removed', updated_at: trx.fn.now() }).returning(['id', 'post_id']);
+      if (!removed) return 0;
+
+      // Cascade soft-delete direct child replies so counts never drift or leave orphans
+      const childRemoved = await trx('comments')
+        .where({ parent_id: commentId, status: 'active' })
+        .update({ status: 'removed', updated_at: trx.fn.now() });
+
+      const totalRemoved = 1 + Number(childRemoved || 0);
+      await adjustCachedMetric(String(removed.post_id), 'comments_count', -totalRemoved);
+      return totalRemoved;
+    });
   },
 
   async deleteStoryComment(storyId: string, commentId: string, requesterId: string, isStoryOwner: boolean) {
-    const query = db('comments').where({ id: commentId, post_id: storyId, status: 'active' });
-    if (!isStoryOwner) {
-      query.andWhere({ author_id: requesterId });
-    }
-    const [removed] = await query.update({ status: 'removed', updated_at: db.fn.now() }).returning(['id', 'post_id']);
-    if (removed) {
-      await adjustCachedMetric(String(removed.post_id), 'comments_count', -1);
-    }
-    return removed ? 1 : 0;
+    return db.transaction(async (trx) => {
+      const query = trx('comments').where({ id: commentId, post_id: storyId, status: 'active' });
+      if (!isStoryOwner) query.andWhere({ author_id: requesterId });
+      const [removed] = await query.update({ status: 'removed', updated_at: trx.fn.now() }).returning(['id', 'post_id']);
+      if (!removed) return 0;
+
+      const childRemoved = await trx('comments')
+        .where({ parent_id: commentId, status: 'active' })
+        .update({ status: 'removed', updated_at: trx.fn.now() });
+      const totalRemoved = 1 + Number(childRemoved || 0);
+      await adjustCachedMetric(String(removed.post_id), 'comments_count', -totalRemoved);
+      return totalRemoved;
+    });
   },
 
-  async likeComment(commentId: string, userId: string) {
+  async likeComment(commentId: string, userId: string): Promise<number> {
     return db.transaction(async (trx) => {
       const inserted = await trx('comment_likes')
         .insert({ comment_id: commentId, user_id: userId })
@@ -133,23 +179,27 @@ export const InteractionModel = {
       if (inserted.length > 0) {
         await trx('comments').where({ id: commentId }).increment('likes_count', 1);
       }
+      const row = await trx('comments').select('likes_count').where({ id: commentId }).first();
+      return Math.max(Number(row?.likes_count || 0), 0);
     });
   },
 
-  async unlikeComment(commentId: string, userId: string) {
+  async unlikeComment(commentId: string, userId: string): Promise<number> {
     return db.transaction(async (trx) => {
       const deleted = await trx('comment_likes').where({ comment_id: commentId, user_id: userId }).del();
       if (deleted > 0) {
-        await trx('comments').where({ id: commentId }).decrement('likes_count', 1);
+        await trx('comments')
+          .where({ id: commentId })
+          .update({ likes_count: trx.raw('GREATEST(likes_count - 1, 0)') });
       }
+      const row = await trx('comments').select('likes_count').where({ id: commentId }).first();
+      return Math.max(Number(row?.likes_count || 0), 0);
     });
   },
 
   async getBatchMetrics(postIds: string[], viewerId?: string) {
     if (postIds.length === 0) return {};
 
-    // 1. Read cached counts via single Redis pipeline (Postgres fallback only on cache miss)
-    // 2. Read viewer's own isLiked / isSaved flags via 2 indexed primary-key lookups
     const [countsMap, viewerLikes, viewerSaves] = await Promise.all([
       getCachedBatchCounts(postIds),
       viewerId ? db('post_likes').whereIn('post_id', postIds).andWhere({ user_id: viewerId }).select('post_id') : Promise.resolve([]),
@@ -175,12 +225,11 @@ export const InteractionModel = {
   },
 
   async getUserActivity(userId: string, limit = 25) {
-    const [recentLikes, recentComments, recentSaves, recentShares] = await Promise.all([
+    const [recentLikes, recentComments, recentSaves] = await Promise.all([
       db('post_likes').where({ user_id: userId }).orderBy('created_at', 'desc').limit(limit),
       db('comments').where({ author_id: userId, status: 'active' }).orderBy('created_at', 'desc').limit(limit),
       db('post_saves').where({ user_id: userId }).orderBy('created_at', 'desc').limit(limit),
-      db('post_shares').where({ user_id: userId }).orderBy('created_at', 'desc').limit(limit),
     ]);
-    return { recentLikes, recentComments, recentSaves, recentShares };
+    return { recentLikes, recentComments, recentSaves };
   },
 };

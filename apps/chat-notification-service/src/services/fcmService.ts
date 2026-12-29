@@ -49,6 +49,7 @@ export async function sendPushToUser(params: {
   userId: string;
   title: string;
   body: string;
+  badge?: number;
   data?: Record<string, string>;
 }): Promise<{ sent: number; failed: number; skipped: boolean }> {
   const app = getFirebaseApp();
@@ -81,7 +82,7 @@ export async function sendPushToUser(params: {
       payload: {
         aps: {
           sound: 'default',
-          badge: 1,
+          badge: params.badge ?? 1,
         },
       },
     },

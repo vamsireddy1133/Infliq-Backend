@@ -1,11 +1,12 @@
 import express from 'express';
 import helmet from 'helmet';
-import { createHealthRouter } from '@infliq/shared';
+import { createHealthRouter, disableApiCaching } from '@infliq/shared';
 import { db, kafkaProducer, logger, PORT, redis } from './config';
 import { errorHandler } from './middlewares';
 import mainRoutes from './routes/mainRoutes';
 
 const app = express();
+disableApiCaching(app);
 app.use(helmet());
 app.use(express.json({ limit: '1mb' }));
 

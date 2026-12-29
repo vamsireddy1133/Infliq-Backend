@@ -1,15 +1,23 @@
 import { db } from '../config';
 
 export const FollowModel = {
-  follow(followerId: string, followingId: string) {
-    return db('follows')
+  async follow(followerId: string, followingId: string): Promise<boolean> {
+    const inserted = await db('follows')
       .insert({ follower_id: followerId, following_id: followingId })
       .onConflict(['follower_id', 'following_id'])
-      .ignore();
+      .ignore()
+      .returning('follower_id');
+    return inserted.length > 0;
   },
 
   unfollow(followerId: string, followingId: string) {
     return db('follows').where({ follower_id: followerId, following_id: followingId }).del();
+  },
+
+  async isFollowing(followerId: string, followingId: string): Promise<boolean> {
+    if (!followerId || !followingId) return false;
+    const row = await db('follows').where({ follower_id: followerId, following_id: followingId }).first();
+    return Boolean(row);
   },
 
   getFollowers(userId: string, limit: number, offset: number) {

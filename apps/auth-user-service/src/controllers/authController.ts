@@ -1,8 +1,19 @@
+import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import type { Request, Response, NextFunction } from 'express';
-import { HttpError, signAccessToken, signRefreshToken, type JwtUserPayload } from '@infliq/shared';
-import { JWT_REFRESH_SECRET } from '../config';
+import {
+  getRefreshJwtSecret,
+  HttpError,
+  revokeAccessTokenJti,
+  revokeAllUserAccessTokens,
+  revokeSessionAccess,
+  signAccessToken,
+  signRefreshToken,
+  verifyAccessToken,
+  type JwtUserPayload,
+} from '@infliq/shared';
+import { db, redis } from '../config';
 import {
   AuthModel,
   checkUsernameSchema,
@@ -12,12 +23,15 @@ import {
   registerSchema,
   resetPasswordSchema,
   sendOtpSchema,
+  usernameValidator,
+  verify2faLoginSchema,
   verifyOtpSchema,
 } from '../models/auth';
 import { ProfileModel, toUserSummary } from '../models/profile';
-import { issueOtp, verifyAndConsumeOtp } from '../services/otpService';
+import { issueOtp, verifyAndConsumeOtp, verifyOtpStep } from '../services/otpService';
 import { verifyFirebasePhoneToken } from '../services/firebaseAuthService';
 import { syncUserSummaryCache } from '../services/userCacheService';
+import { z } from 'zod';
 
 function getClientMeta(req: Request, body?: { deviceName?: string; deviceType?: string }) {
   return {
@@ -26,6 +40,46 @@ function getClientMeta(req: Request, body?: { deviceName?: string; deviceType?: 
     ipAddress: String(req.ip || req.socket.remoteAddress || '').slice(0, 64),
     userAgent: String(req.headers['user-agent'] || '').slice(0, 400),
   };
+}
+
+async function issueSessionAndTokens(
+  user: Record<string, unknown>,
+  rememberMe: boolean,
+  meta: { deviceName: string; deviceType: string; ipAddress: string; userAgent: string }
+) {
+  const summary = toUserSummary(user);
+  await syncUserSummaryCache(summary);
+
+  const ttlDays = rememberMe ? 30 : 7;
+  const refreshExp = rememberMe ? '30d' : '7d';
+  const basePayload = {
+    sub: summary.id,
+    username: summary.username,
+    role: String(user.role || 'user') as JwtUserPayload['role'],
+  };
+  const refreshToken = signRefreshToken(basePayload, refreshExp);
+  const session = await AuthModel.saveSession({
+    userId: summary.id,
+    tokenHash: hashToken(refreshToken),
+    expiresAt: new Date(Date.now() + ttlDays * 86400 * 1000),
+    ...meta,
+  });
+  const accessToken = signAccessToken({ ...basePayload, sid: String(session.id) });
+
+  return { summary, sessionId: String(session.id), accessToken, refreshToken };
+}
+
+async function restoreIfPendingOrDeactivated(user: Record<string, unknown>) {
+  if (user.account_status === 'deactivated' || user.account_status === 'pending_deletion') {
+    await ProfileModel.updateProfile(String(user.id), { account_status: 'active', deactivated_at: null });
+    if (user.account_status === 'pending_deletion') {
+      await db('account_deletion_requests')
+        .where({ user_id: String(user.id), status: 'scheduled' })
+        .update({ status: 'cancelled' })
+        .catch(() => {});
+    }
+    user.account_status = 'active';
+  }
 }
 
 export const authController = {
@@ -87,8 +141,8 @@ export const authController = {
   async verifyOtp(req: Request, res: Response, next: NextFunction) {
     try {
       const { target, purpose, code } = verifyOtpSchema.parse(req.body);
-      await verifyAndConsumeOtp(purpose, target, code);
-      res.json({ success: true, verified: true });
+      const { verificationToken } = await verifyOtpStep(purpose, target, code);
+      res.json({ success: true, verified: true, verificationToken });
     } catch (err) {
       next(err);
     }
@@ -110,14 +164,11 @@ export const authController = {
         throw new HttpError(409, 'Username, email, or mobile number is already registered', 'CONFLICT');
       }
 
-      let phoneVerified = false;
-      let emailVerified = false;
-      if (data.otp) {
-        const otpTarget = normalizedPhone || normalizedEmail!;
-        await verifyAndConsumeOtp('register', otpTarget, data.otp);
-        if (normalizedPhone) phoneVerified = true;
-        else emailVerified = true;
-      }
+      // Enforce OTP verification before creating an active account
+      const otpTarget = normalizedPhone || normalizedEmail!;
+      await verifyAndConsumeOtp('register', otpTarget, data.otp, data.verificationToken);
+      const phoneVerified = Boolean(normalizedPhone);
+      const emailVerified = !normalizedPhone && Boolean(normalizedEmail);
 
       const passwordHash = await bcrypt.hash(data.password, 12);
       const user = await AuthModel.createUser({
@@ -130,27 +181,15 @@ export const authController = {
         email_verified: emailVerified,
       });
 
-      const summary = toUserSummary(user);
-      await syncUserSummaryCache(summary);
-
-      const tokenPayload = { sub: summary.id, username: summary.username, role: user.role as JwtUserPayload['role'] };
-      const accessToken = signAccessToken(tokenPayload);
-      const refreshToken = signRefreshToken(tokenPayload);
       const meta = getClientMeta(req, data);
-
-      const session = await AuthModel.saveSession({
-        userId: summary.id,
-        tokenHash: hashToken(refreshToken),
-        expiresAt: new Date(Date.now() + 30 * 86400 * 1000),
-        ...meta,
-      });
+      const issued = await issueSessionAndTokens(user, true, meta);
 
       res.status(201).json({
         success: true,
-        user: summary,
-        sessionId: session.id,
-        accessToken,
-        refreshToken,
+        user: issued.summary,
+        sessionId: issued.sessionId,
+        accessToken: issued.accessToken,
+        refreshToken: issued.refreshToken,
       });
     } catch (err) {
       next(err);
@@ -168,35 +207,76 @@ export const authController = {
         throw new HttpError(403, `Account is ${user.account_status}`, 'ACCOUNT_RESTRICTED');
       }
 
-      // Reactivate temporarily deactivated account on explicit login
-      if (user.account_status === 'deactivated') {
-        await ProfileModel.updateProfile(user.id, { account_status: 'active', deactivated_at: null });
-        user.account_status = 'active';
-      }
-
-      const summary = toUserSummary(user);
-      await syncUserSummaryCache(summary);
-
-      const tokenPayload = { sub: summary.id, username: summary.username, role: user.role as JwtUserPayload['role'] };
-      const accessToken = signAccessToken(tokenPayload);
-      const refreshToken = signRefreshToken(tokenPayload);
-      const ttlDays = data.rememberMe ? 30 : 7;
+      await restoreIfPendingOrDeactivated(user);
       const meta = getClientMeta(req, data);
 
-      const session = await AuthModel.saveSession({
-        userId: summary.id,
-        tokenHash: hashToken(refreshToken),
-        expiresAt: new Date(Date.now() + ttlDays * 86400 * 1000),
-        ...meta,
-      });
+      // Enforce 2FA challenge instead of issuing active tokens when two_factor_enabled is true
+      if (user.two_factor_enabled) {
+        const target = user.email || user.phone;
+        if (!target) {
+          throw new HttpError(400, 'No verified recovery email or phone available for 2FA', 'MFA_TARGET_MISSING');
+        }
+        await issueOtp('login', target);
+        const challengeToken = crypto.randomBytes(24).toString('hex');
+        await redis.set(
+          `mfa:challenge:${challengeToken}`,
+          JSON.stringify({ userId: String(user.id), target, rememberMe: data.rememberMe, meta }),
+          'EX',
+          300
+        );
+        res.json({
+          success: true,
+          twoFactorRequired: true,
+          challengeToken,
+          targetHint: target.includes('@') ? 'email' : 'phone',
+          message: 'Two-factor verification code sent',
+        });
+        return;
+      }
 
+      const issued = await issueSessionAndTokens(user, data.rememberMe, meta);
       res.json({
         success: true,
-        user: summary,
-        sessionId: session.id,
-        twoFactorRequired: Boolean(user.two_factor_enabled),
-        accessToken,
-        refreshToken,
+        user: issued.summary,
+        sessionId: issued.sessionId,
+        twoFactorRequired: false,
+        accessToken: issued.accessToken,
+        refreshToken: issued.refreshToken,
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async verify2faLogin(req: Request, res: Response, next: NextFunction) {
+    try {
+      const { challengeToken, code } = verify2faLoginSchema.parse(req.body);
+      const key = `mfa:challenge:${challengeToken}`;
+      const raw = await redis.get(key);
+      if (!raw) throw new HttpError(401, '2FA challenge expired or invalid', 'MFA_EXPIRED');
+
+      const challenge = JSON.parse(raw) as {
+        userId: string;
+        target: string;
+        rememberMe: boolean;
+        meta: { deviceName: string; deviceType: string; ipAddress: string; userAgent: string };
+      };
+      await verifyAndConsumeOtp('login', challenge.target, code);
+      await redis.del(key);
+
+      const user = await ProfileModel.findById(challenge.userId);
+      if (!user || user.account_status === 'banned' || user.account_status === 'suspended') {
+        throw new HttpError(403, 'Account unavailable', 'ACCOUNT_RESTRICTED');
+      }
+
+      const issued = await issueSessionAndTokens(user, challenge.rememberMe, challenge.meta);
+      res.json({
+        success: true,
+        user: issued.summary,
+        sessionId: issued.sessionId,
+        twoFactorRequired: false,
+        accessToken: issued.accessToken,
+        refreshToken: issued.refreshToken,
       });
     } catch (err) {
       next(err);
@@ -207,18 +287,14 @@ export const authController = {
     try {
       const { identifier } = forgotPasswordSchema.parse(req.body);
       const user = await AuthModel.findByIdentifier(identifier);
-      // Avoid user enumeration in production; still issue OTP when user exists
-      if (!user) {
-        res.json({ success: true, message: 'If an account matches, a reset code has been sent' });
-        return;
+      // Uniform response to prevent account enumeration
+      if (user) {
+        const target = user.email || user.phone || identifier;
+        await issueOtp('reset_password', target).catch(() => {});
       }
-      const target = user.email || user.phone || identifier;
-      const result = await issueOtp('reset_password', target);
       res.json({
         success: true,
-        message: 'Password reset code sent',
-        targetHint: target.includes('@') ? 'email' : 'phone',
-        ...result,
+        message: 'If an account matches, a verification code has been sent.',
       });
     } catch (err) {
       next(err);
@@ -227,16 +303,17 @@ export const authController = {
 
   async resetPassword(req: Request, res: Response, next: NextFunction) {
     try {
-      const { identifier, code, newPassword } = resetPasswordSchema.parse(req.body);
+      const { identifier, code, verificationToken, newPassword } = resetPasswordSchema.parse(req.body);
       const user = await AuthModel.findByIdentifier(identifier);
       if (!user) throw new HttpError(400, 'Invalid reset request', 'BAD_REQUEST');
 
       const target = user.email || user.phone || identifier;
-      await verifyAndConsumeOtp('reset_password', target, code);
+      await verifyAndConsumeOtp('reset_password', target, code, verificationToken);
 
       const passwordHash = await bcrypt.hash(newPassword, 12);
       await ProfileModel.updateProfile(user.id, { password_hash: passwordHash });
       await AuthModel.revokeAllUserSessions(user.id);
+      await revokeAllUserAccessTokens(redis, user.id);
 
       res.json({ success: true, message: 'Password reset successfully' });
     } catch (err) {
@@ -249,32 +326,50 @@ export const authController = {
       const refreshToken = String(req.body?.refreshToken || '');
       if (!refreshToken) throw new HttpError(400, 'Missing refreshToken', 'BAD_REQUEST');
 
-      const decoded = jwt.verify(refreshToken, JWT_REFRESH_SECRET, { algorithms: ['HS256'] }) as JwtUserPayload;
-      const record = await AuthModel.findValidRefreshToken(hashToken(refreshToken));
-      if (!record) throw new HttpError(401, 'Refresh token revoked or expired', 'UNAUTHORIZED');
+      let decoded: JwtUserPayload;
+      try {
+        decoded = jwt.verify(refreshToken, getRefreshJwtSecret(), { algorithms: ['HS256'] }) as JwtUserPayload;
+      } catch {
+        throw new HttpError(401, 'Invalid or expired refresh token', 'UNAUTHORIZED');
+      }
+      if (decoded.type !== 'refresh') {
+        throw new HttpError(401, 'Invalid token type', 'UNAUTHORIZED');
+      }
 
-      await AuthModel.revokeSessionById(record.id);
+      const tokenHash = hashToken(refreshToken);
+      const record = await AuthModel.consumeRefreshTokenAtomic(tokenHash);
+      if (!record) {
+        // Check for refresh token reuse (already revoked token replayed)
+        const existing = await AuthModel.findRefreshTokenAnyState(tokenHash);
+        if (existing && existing.revoked) {
+          await AuthModel.revokeAllUserSessions(String(existing.user_id));
+          await revokeAllUserAccessTokens(redis, String(existing.user_id));
+          throw new HttpError(401, 'Refresh token reuse detected. All sessions revoked.', 'TOKEN_REUSE_DETECTED');
+        }
+        throw new HttpError(401, 'Refresh token revoked or expired', 'UNAUTHORIZED');
+      }
 
       const user = await ProfileModel.findById(decoded.sub);
       if (!user || user.account_status !== 'active') {
         throw new HttpError(403, 'Account unavailable', 'ACCOUNT_RESTRICTED');
       }
 
-      const tokenPayload = { sub: user.id, username: user.username, role: user.role as JwtUserPayload['role'] };
-      const newAccessToken = signAccessToken(tokenPayload);
-      const newRefreshToken = signRefreshToken(tokenPayload);
-
-      const session = await AuthModel.saveSession({
-        userId: user.id,
-        tokenHash: hashToken(newRefreshToken),
-        expiresAt: new Date(Date.now() + 30 * 86400 * 1000),
+      // Preserve original rememberMe TTL (7d vs 30d)
+      const originalDurationMs = new Date(record.expires_at).getTime() - new Date(record.created_at).getTime();
+      const rememberMe = originalDurationMs > 8 * 86400 * 1000;
+      const issued = await issueSessionAndTokens(user, rememberMe, {
         deviceName: record.device_name,
         deviceType: record.device_type,
         ipAddress: String(req.ip || record.ip_address || ''),
         userAgent: String(req.headers['user-agent'] || record.user_agent || ''),
       });
 
-      res.json({ success: true, sessionId: session.id, accessToken: newAccessToken, refreshToken: newRefreshToken });
+      res.json({
+        success: true,
+        sessionId: issued.sessionId,
+        accessToken: issued.accessToken,
+        refreshToken: issued.refreshToken,
+      });
     } catch (err) {
       next(err);
     }
@@ -284,7 +379,21 @@ export const authController = {
     try {
       const refreshToken = String(req.body?.refreshToken || '');
       if (refreshToken) {
-        await AuthModel.revokeRefreshTokenByHash(hashToken(refreshToken));
+        const revoked = await AuthModel.revokeRefreshTokenByHash(hashToken(refreshToken));
+        if (revoked?.id) {
+          await revokeSessionAccess(redis, String(revoked.id));
+        }
+      }
+      const header = req.headers.authorization || '';
+      const bearer = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+      if (bearer) {
+        try {
+          const decoded = verifyAccessToken(bearer);
+          await revokeAccessTokenJti(redis, decoded.jti);
+          if (decoded.sid) await revokeSessionAccess(redis, decoded.sid);
+        } catch {
+          // ignore expired access token on logout
+        }
       }
       res.json({ success: true });
     } catch (err) {
@@ -300,7 +409,6 @@ export const authController = {
       const { uid, phoneNumber, email } = await verifyFirebasePhoneToken(idToken);
       const localDigits = phoneNumber.replace(/^\+91/, '').replace(/\D/g, '');
 
-      // Match either full E.164 (+918309470360) or local 10-digit phone (8309470360)
       let user =
         (await AuthModel.findByIdentifier(phoneNumber)) ||
         (localDigits ? await AuthModel.findByIdentifier(localDigits) : null);
@@ -311,12 +419,13 @@ export const authController = {
         if (user.account_status === 'banned' || user.account_status === 'suspended') {
           throw new HttpError(403, `Account is ${user.account_status}`, 'ACCOUNT_RESTRICTED');
         }
+        await restoreIfPendingOrDeactivated(user);
         if (!user.phone_verified) {
           await ProfileModel.updateProfile(user.id, { phone_verified: true });
           user.phone_verified = true;
         }
       } else {
-        const requestedUsername = req.body?.username ? String(req.body.username).trim().toLowerCase() : '';
+        const requestedUsername = req.body?.username ? String(req.body.username).trim() : '';
         if (!requestedUsername) {
           res.json({
             success: true,
@@ -327,45 +436,44 @@ export const authController = {
           });
           return;
         }
-        const conflict = await AuthModel.findConflict({ username: requestedUsername });
-        if (conflict) throw new HttpError(409, 'Username is already taken', 'CONFLICT');
 
-        const randomPassHash = await bcrypt.hash(`fb_${uid}_${Date.now()}`, 10);
-        user = await AuthModel.createUser({
-          username: requestedUsername,
-          email: req.body?.email ? String(req.body.email).trim().toLowerCase() : email || null,
+        const validatedUsername = usernameValidator.parse(requestedUsername).toLowerCase();
+        const rawEmail = req.body?.email ? String(req.body.email).trim().toLowerCase() : email?.toLowerCase();
+        const validatedEmail = rawEmail ? z.string().email().parse(rawEmail) : null;
+
+        const existing = await AuthModel.findConflict({
+          username: validatedUsername,
+          email: validatedEmail || undefined,
           phone: phoneNumber,
-          password_hash: randomPassHash,
-          name: req.body?.name ? String(req.body.name).trim() : requestedUsername,
+        });
+        if (existing) {
+          throw new HttpError(409, 'Username, email, or mobile number is already registered', 'CONFLICT');
+        }
+
+        const randomPass = await bcrypt.hash(crypto.randomBytes(24).toString('hex'), 12);
+        user = await AuthModel.createUser({
+          username: validatedUsername,
+          email: validatedEmail,
+          phone: phoneNumber,
+          password_hash: randomPass,
+          name: req.body?.name ? String(req.body.name).trim().slice(0, 120) : validatedUsername,
           phone_verified: true,
-          email_verified: Boolean(email),
+          email_verified: false,
         });
         isNewUser = true;
       }
 
-      const summary = toUserSummary(user);
-      await syncUserSummaryCache(summary);
-
-      const tokenPayload = { sub: summary.id, username: summary.username, role: user.role as JwtUserPayload['role'] };
-      const accessToken = signAccessToken(tokenPayload);
-      const refreshToken = signRefreshToken(tokenPayload);
       const meta = getClientMeta(req, req.body);
-
-      const session = await AuthModel.saveSession({
-        userId: summary.id,
-        tokenHash: hashToken(refreshToken),
-        expiresAt: new Date(Date.now() + 30 * 86400 * 1000),
-        ...meta,
-      });
+      const issued = await issueSessionAndTokens(user, true, meta);
 
       res.json({
         success: true,
         isNewUser,
-        firebaseUid: uid,
-        user: summary,
-        sessionId: session.id,
-        accessToken,
-        refreshToken,
+        phoneVerified: true,
+        user: issued.summary,
+        sessionId: issued.sessionId,
+        accessToken: issued.accessToken,
+        refreshToken: issued.refreshToken,
       });
     } catch (err) {
       next(err);

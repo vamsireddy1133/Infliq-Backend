@@ -1,7 +1,9 @@
-import { getUserSummaries } from '@infliq/shared';
+import { getInternalServiceToken, getUserSummaries } from '@infliq/shared';
 import { logger, redis } from '../config';
 import { NotificationModel } from '../models/notification';
 import { sendPushToUser } from './fcmService';
+
+const AUTH_SERVICE_URL = (process.env.AUTH_SERVICE_URL || 'http://auth-user-service:3001').replace(/\/$/, '');
 
 export interface DispatchNotificationInput {
   userId: string;
@@ -14,8 +16,51 @@ export interface DispatchNotificationInput {
   data?: Record<string, string>;
 }
 
+interface UserNotifPrefs {
+  pauseAll: boolean;
+  pushLikesComments: boolean;
+  pushMessagesCalls: boolean;
+  pushFollowersRequests: boolean;
+  pushLiveVideo: boolean;
+  pushRecommendations: boolean;
+}
+
+async function getUserNotificationPrefs(userId: string): Promise<UserNotifPrefs | null> {
+  const cacheKey = `user:notif-prefs:${userId}`;
+  try {
+    const cached = await redis.get(cacheKey);
+    if (cached) return JSON.parse(cached) as UserNotifPrefs;
+  } catch {
+    // ignore
+  }
+  try {
+    const res = await fetch(`${AUTH_SERVICE_URL}/internal/users/${userId}/preferences`, {
+      headers: { 'x-internal-token': getInternalServiceToken() },
+      signal: AbortSignal.timeout(2500),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { notifications?: UserNotifPrefs };
+    if (data.notifications) {
+      await redis.set(cacheKey, JSON.stringify(data.notifications), 'EX', 60).catch(() => {});
+      return data.notifications;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function shouldSendPushForType(type: string, prefs: UserNotifPrefs | null): boolean {
+  if (!prefs || type === 'system') return true;
+  if (prefs.pauseAll) return false;
+  if (type === 'like' || type === 'comment' || type === 'reply') return prefs.pushLikesComments;
+  if (type === 'follow' || type === 'follow_request' || type === 'follow_accepted') return prefs.pushFollowersRequests;
+  if (type === 'message' || type === 'call' || type === 'share') return prefs.pushMessagesCalls;
+  if (type === 'live') return prefs.pushLiveVideo;
+  return true;
+}
+
 export async function dispatchNotification(input: DispatchNotificationInput) {
-  // Never notify a user about their own action (except explicit test/system notifications)
   if (input.actorId && input.actorId === input.userId && input.type !== 'system') {
     return { skippedSelf: true };
   }
@@ -42,10 +87,20 @@ export async function dispatchNotification(input: DispatchNotificationInput) {
     data: input.data ?? {},
   });
 
+  const [prefs, unreadCount] = await Promise.all([
+    getUserNotificationPrefs(input.userId),
+    NotificationModel.countUnread(input.userId),
+  ]);
+
+  if (!shouldSendPushForType(input.type, prefs)) {
+    return { notification: record, push: { sent: 0, failed: 0, skipped: true, reason: 'user_preferences' } };
+  }
+
   const pushResult = await sendPushToUser({
     userId: input.userId,
     title,
     body,
+    badge: Math.max(unreadCount, 1),
     data: {
       notificationId: String(record.id),
       type: input.type,

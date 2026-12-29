@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { db } from '../config';
 
 export const createReportSchema = z.object({
-  targetType: z.enum(['post', 'comment', 'user']),
+  targetType: z.enum(['post', 'story', 'comment', 'user']),
   targetId: z.string().uuid(),
   reason: z.string().min(2).max(80),
   details: z.string().max(1000).optional(),
@@ -14,6 +14,17 @@ export const updateReportStatusSchema = z.object({
 
 export const ReportModel = {
   async create(reporterId: string, input: z.infer<typeof createReportSchema>) {
+    // Deduplicate open reports from the same reporter for the same target
+    const existing = await db('content_reports')
+      .where({
+        reporter_id: reporterId,
+        target_type: input.targetType,
+        target_id: input.targetId,
+        status: 'open',
+      })
+      .first();
+    if (existing) return existing;
+
     const [report] = await db('content_reports')
       .insert({
         reporter_id: reporterId,

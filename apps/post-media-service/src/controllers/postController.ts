@@ -1,9 +1,50 @@
 import type { Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
-import { getUserSummaries, HttpError, KAFKA_TOPICS } from '@infliq/shared';
-import { INTERNAL_TOKEN, kafkaProducer, logger, redis, SOCIAL_SERVICE_URL } from '../config';
+import { assertUuid, getInternalServiceToken, getUserSummaries, HttpError, KAFKA_TOPICS } from '@infliq/shared';
+import { kafkaProducer, logger, redis, SOCIAL_SERVICE_URL } from '../config';
 import { MediaModel } from '../models/media';
-import { createPostSchema, PostModel, updatePostSchema } from '../models/post';
+import { createPostSchema, extractHashtagsFromText, PostModel, updatePostSchema } from '../models/post';
+
+async function fetchSocialIds(path: string): Promise<string[]> {
+  try {
+    const res = await fetch(`${SOCIAL_SERVICE_URL}${path}`, {
+      headers: { 'x-internal-token': getInternalServiceToken() },
+      signal: AbortSignal.timeout(3000),
+    });
+    if (!res.ok) return [];
+    const data = (await res.json()) as { ids?: string[] };
+    return Array.isArray(data.ids) ? data.ids : [];
+  } catch {
+    return [];
+  }
+}
+
+async function checkSocialFlag(path: string, key: string): Promise<boolean> {
+  try {
+    const res = await fetch(`${SOCIAL_SERVICE_URL}${path}`, {
+      headers: { 'x-internal-token': getInternalServiceToken() },
+      signal: AbortSignal.timeout(3000),
+    });
+    if (!res.ok) return false;
+    const data = (await res.json()) as Record<string, unknown>;
+    return Boolean(data[key]);
+  } catch {
+    return false;
+  }
+}
+
+async function checkCommunityMembership(communityId: string, userId: string): Promise<{ exists: boolean; isPrivate: boolean; isMember: boolean }> {
+  try {
+    const res = await fetch(`${SOCIAL_SERVICE_URL}/internal/social/communities/${communityId}/member/${userId}`, {
+      headers: { 'x-internal-token': getInternalServiceToken() },
+      signal: AbortSignal.timeout(3000),
+    });
+    if (!res.ok) return { exists: true, isPrivate: false, isMember: false };
+    return (await res.json()) as { exists: boolean; isPrivate: boolean; isMember: boolean };
+  } catch {
+    return { exists: true, isPrivate: false, isMember: false };
+  }
+}
 
 async function attachMedia(posts: Array<Record<string, unknown>>): Promise<Array<Record<string, unknown>>> {
   if (posts.length === 0) return [];
@@ -23,7 +64,10 @@ async function attachMedia(posts: Array<Record<string, unknown>>): Promise<Array
   });
 }
 
-async function hydratePosts(posts: Array<Record<string, unknown>>): Promise<Array<Record<string, unknown>>> {
+async function hydratePosts(
+  posts: Array<Record<string, unknown>>,
+  viewerId?: string
+): Promise<Array<Record<string, unknown>>> {
   if (posts.length === 0) return [];
   const authorIds = posts.filter((p) => !p.is_anonymous).map((p) => String(p.author_id));
   const [summaries, withMedia] = await Promise.all([
@@ -31,10 +75,50 @@ async function hydratePosts(posts: Array<Record<string, unknown>>): Promise<Arra
     attachMedia(posts),
   ]);
 
-  return withMedia.map((p) => ({
-    ...p,
-    author: p.is_anonymous ? null : summaries.get(String(p.author_id)) || null,
-  }));
+  return withMedia.map((p) => {
+    const isAnon = Boolean(p.is_anonymous);
+    const isOwner = Boolean(viewerId && String(p.author_id) === viewerId);
+    return {
+      ...p,
+      // Redact author_id on anonymous Ghost Notes for non-owners
+      author_id: isAnon && !isOwner ? null : p.author_id,
+      author: isAnon ? null : summaries.get(String(p.author_id)) || null,
+    };
+  });
+}
+
+async function assertCanAccessPost(post: Record<string, unknown>, viewerId?: string): Promise<void> {
+  const authorId = String(post.author_id);
+  const isOwner = Boolean(viewerId && viewerId === authorId);
+  if (isOwner) return;
+
+  // Archived posts are strictly owner-only
+  if (post.is_archived) {
+    throw new HttpError(404, 'Post not found', 'NOT_FOUND');
+  }
+
+  // Expired stories / ephemeral posts are hidden from non-owners
+  if (post.expires_at && new Date(String(post.expires_at)).getTime() <= Date.now()) {
+    throw new HttpError(404, 'Post has expired', 'EXPIRED');
+  }
+
+  // Private posts are strictly owner-only
+  if (post.visibility === 'private') {
+    throw new HttpError(403, 'This post is private', 'FORBIDDEN');
+  }
+
+  // Bidirectional block check
+  if (viewerId) {
+    const blocked = await checkSocialFlag(`/internal/social/is-blocked?userA=${viewerId}&userB=${authorId}`, 'blocked');
+    if (blocked) throw new HttpError(403, 'Access denied', 'BLOCKED');
+  }
+
+  // Followers-only posts require an accepted follow
+  if (post.visibility === 'followers') {
+    if (!viewerId) throw new HttpError(403, 'Follow this account to view this post', 'FORBIDDEN');
+    const following = await checkSocialFlag(`/internal/social/is-following?followerId=${viewerId}&followingId=${authorId}`, 'following');
+    if (!following) throw new HttpError(403, 'Follow this account to view this post', 'FORBIDDEN');
+  }
 }
 
 export const postController = {
@@ -44,7 +128,38 @@ export const postController = {
       const authorId = req.user!.sub;
       const isStory = input.type === 'story';
       const isGhost = input.type === 'ghost_note';
-      const expiresAt = isStory ? new Date(Date.now() + 24 * 60 * 60 * 1000) : null;
+      const isAnonymous = isGhost ? input.isAnonymous : false;
+      const expiresAt = isStory || isGhost ? new Date(Date.now() + 24 * 60 * 60 * 1000) : null;
+
+      // Verify ownership of all attached mediaIds (prevents IDOR media attachment)
+      if (input.mediaIds.length > 0) {
+        const assets = await MediaModel.findByIds(input.mediaIds);
+        if (assets.length !== input.mediaIds.length) {
+          throw new HttpError(400, 'One or more mediaIds do not exist', 'INVALID_MEDIA');
+        }
+        for (const asset of assets as Array<Record<string, unknown>>) {
+          if (String(asset.owner_id) !== authorId) {
+            throw new HttpError(403, 'You can only attach media uploaded by your own account', 'FORBIDDEN');
+          }
+          if (asset.status === 'failed') {
+            throw new HttpError(400, 'Cannot attach failed media asset', 'MEDIA_FAILED');
+          }
+        }
+      }
+
+      // Verify community membership if posting into a community
+      if (input.communityId) {
+        const membership = await checkCommunityMembership(input.communityId, authorId);
+        if (!membership.exists) throw new HttpError(404, 'Community not found', 'NOT_FOUND');
+        if (!membership.isMember) {
+          throw new HttpError(403, 'You must join the community before posting in it', 'FORBIDDEN');
+        }
+      }
+
+      // Auto-extract #hashtags from caption and merge with explicit hashtags
+      const mergedHashtags = Array.from(
+        new Set([...input.hashtags.map((h) => h.replace(/^#/, '').toLowerCase()), ...extractHashtagsFromText(input.caption)])
+      ).slice(0, 30);
 
       const post = await PostModel.create({
         author_id: authorId,
@@ -53,32 +168,34 @@ export const postController = {
         title: input.title,
         caption: input.caption,
         category: input.category,
-        hashtags: JSON.stringify(input.hashtags),
+        hashtags: JSON.stringify(mergedHashtags),
         media_ids: JSON.stringify(input.mediaIds),
         location: input.location,
         tagged_user_ids: JSON.stringify(input.taggedUserIds),
         audio_track: input.audioTrack ? JSON.stringify(input.audioTrack) : null,
         filter_metadata: input.filterMetadata ? JSON.stringify(input.filterMetadata) : null,
         community_id: input.communityId || null,
-        is_anonymous: isGhost ? input.isAnonymous : false,
+        is_anonymous: isAnonymous,
         expires_at: expiresAt,
         duration_seconds: input.durationSeconds ?? null,
         visibility: input.visibility,
       });
 
-      if (!isStory) {
+      // Never fan out stories, anonymous ghost notes, or private posts into followers' Home feeds
+      if (!isStory && !isAnonymous && input.visibility !== 'private') {
         await kafkaProducer
           .publishEvent(KAFKA_TOPICS.POST_EVENTS, authorId, 'post.created', {
             postId: String(post.id),
             authorId,
             type: input.type,
             feedChannel: post.feed_channel,
+            visibility: input.visibility,
             createdAt: Date.now(),
           })
           .catch((err) => logger.error('Failed to publish post.created', { postId: post.id, error: err.message }));
       }
 
-      const [hydrated] = await hydratePosts([post]);
+      const [hydrated] = await hydratePosts([post], authorId);
       res.status(201).json({ success: true, post: hydrated });
     } catch (err) {
       next(err);
@@ -87,18 +204,63 @@ export const postController = {
 
   async list(req: Request, res: Response, next: NextFunction) {
     try {
+      const requestedType = req.query.type ? String(req.query.type) : undefined;
+      // Block unauthenticated/generic story leak via GET /api/posts?type=story
+      if (requestedType === 'story') {
+        throw new HttpError(400, 'Stories are served via GET /api/posts/stories', 'USE_STORIES_ENDPOINT');
+      }
+
+      const viewerId = req.user?.sub;
+      const communityId = req.query.communityId ? assertUuid(String(req.query.communityId), 'communityId') : undefined;
+      if (communityId) {
+        if (viewerId) {
+          const m = await checkCommunityMembership(communityId, viewerId);
+          if (m.isPrivate && !m.isMember) {
+            throw new HttpError(403, 'Join this private community to view its posts', 'PRIVATE_COMMUNITY');
+          }
+        } else {
+          // Unauthenticated check against private community
+          const m = await checkCommunityMembership(communityId, '00000000-0000-0000-0000-000000000000');
+          if (m.isPrivate) {
+            throw new HttpError(403, 'Join this private community to view its posts', 'PRIVATE_COMMUNITY');
+          }
+        }
+      }
+
+      const excludeAuthorIds = viewerId ? await fetchSocialIds(`/internal/social/blocked-ids/${viewerId}`) : [];
       const limit = Math.min(Number(req.query.limit || 20), 50);
       const offset = Math.max(Number(req.query.offset || 0), 0);
       const posts = await PostModel.listFiltered({
-        type: req.query.type ? String(req.query.type) : undefined,
+        type: requestedType,
         feedChannel: req.query.feedChannel ? String(req.query.feedChannel) : undefined,
-        communityId: req.query.communityId ? String(req.query.communityId) : undefined,
-        authorId: req.query.authorId ? String(req.query.authorId) : undefined,
+        communityId,
+        authorId: req.query.authorId ? assertUuid(String(req.query.authorId), 'authorId') : undefined,
         category: req.query.category ? String(req.query.category) : undefined,
+        hashtag: req.query.hashtag ? String(req.query.hashtag) : undefined,
+        location: req.query.location ? String(req.query.location) : undefined,
+        excludeAuthorIds,
         limit,
         offset,
       });
-      res.json({ success: true, posts: await hydratePosts(posts) });
+      res.json({ success: true, posts: await hydratePosts(posts, viewerId) });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async search(req: Request, res: Response, next: NextFunction) {
+    try {
+      const q = String(req.query.q || '').trim();
+      const limit = Math.min(Number(req.query.limit || 20), 50);
+      const offset = Math.max(Number(req.query.offset || 0), 0);
+      if (!q) {
+        res.json({ success: true, posts: [] });
+        return;
+      }
+      const viewerId = req.user?.sub;
+      const excludeAuthorIds = viewerId ? await fetchSocialIds(`/internal/social/blocked-ids/${viewerId}`) : [];
+      const posts = await PostModel.searchPosts(q, excludeAuthorIds, limit, offset);
+      res.json({ success: true, posts: await hydratePosts(posts, viewerId) });
     } catch (err) {
       next(err);
     }
@@ -112,29 +274,18 @@ export const postController = {
       }
 
       const limit = Math.min(Number(req.query.limit || 30), 100);
-      let followingIds: string[] = [];
-      try {
-        const followRes = await fetch(`${SOCIAL_SERVICE_URL}/internal/social/following-ids/${viewerId}`, {
-          headers: { 'x-internal-token': INTERNAL_TOKEN },
-          signal: AbortSignal.timeout(3000),
-        });
-        if (followRes.ok) {
-          const data = (await followRes.json()) as { ids?: string[] };
-          followingIds = Array.isArray(data.ids) ? data.ids : [];
-        }
-      } catch (err) {
-        logger.warn('Failed to fetch following IDs for stories; falling back to own stories only', {
-          viewerId,
-          error: err instanceof Error ? err.message : String(err),
-        });
-      }
+      const [followingIds, blockedIds, mutedIds] = await Promise.all([
+        fetchSocialIds(`/internal/social/following-ids/${viewerId}`),
+        fetchSocialIds(`/internal/social/blocked-ids/${viewerId}`),
+        fetchSocialIds(`/internal/social/muted-ids/${viewerId}`),
+      ]);
+      const hiddenSet = new Set([...blockedIds, ...mutedIds]);
+      const visibleFollowing = followingIds.filter((id) => id !== viewerId && !hiddenSet.has(id));
 
-      // Instagram rule: story tray contains ONLY your own active stories + active stories from accounts you follow
-      const allowedAuthorIds = Array.from(new Set([viewerId, ...followingIds]));
-      const posts = await PostModel.listActiveStoriesByAuthors(allowedAuthorIds, limit);
+      const posts = await PostModel.listActiveStoriesForViewer(viewerId, visibleFollowing, limit);
       const storyIds = posts.map((p: Record<string, unknown>) => String(p.id));
       const [hydrated, viewerCounts, viewedSet] = await Promise.all([
-        hydratePosts(posts),
+        hydratePosts(posts, viewerId),
         PostModel.getViewerCountsBatch(storyIds),
         PostModel.getViewedPostIdsByViewer(storyIds, viewerId),
       ]);
@@ -150,12 +301,12 @@ export const postController = {
             viewersCount: isOwn ? viewerCounts.get(String(s.id)) ?? 0 : 0,
           };
         })
-        // Instagram tray ordering: own story first -> unseen stories -> seen stories -> newest first
         .sort((a, b) => {
           if (a.isOwn !== b.isOwn) return a.isOwn ? -1 : 1;
           if (a.hasSeen !== b.hasSeen) return a.hasSeen ? 1 : -1;
           return new Date(String(b.created_at)).getTime() - new Date(String(a.created_at)).getTime();
-        });
+        })
+        .slice(0, limit);
 
       res.json({ success: true, stories });
     } catch (err) {
@@ -163,12 +314,33 @@ export const postController = {
     }
   },
 
+  async listStoryArchive(req: Request, res: Response, next: NextFunction) {
+    try {
+      const limit = Math.min(Number(req.query.limit || 30), 100);
+      const offset = Math.max(Number(req.query.offset || 0), 0);
+      const posts = await PostModel.listExpiredStoriesByAuthor(req.user!.sub, limit, offset);
+      const storyIds = posts.map((p: Record<string, unknown>) => String(p.id));
+      const [hydrated, viewerCounts] = await Promise.all([
+        hydratePosts(posts, req.user!.sub),
+        PostModel.getViewerCountsBatch(storyIds),
+      ]);
+      res.json({
+        success: true,
+        stories: hydrated.map((s) => ({ ...s, viewersCount: viewerCounts.get(String(s.id)) ?? 0 })),
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
+
   async listShorts(req: Request, res: Response, next: NextFunction) {
     try {
+      const viewerId = req.user?.sub;
+      const excludeAuthorIds = viewerId ? await fetchSocialIds(`/internal/social/blocked-ids/${viewerId}`) : [];
       const limit = Math.min(Number(req.query.limit || 20), 50);
       const offset = Math.max(Number(req.query.offset || 0), 0);
-      const posts = await PostModel.listFiltered({ type: 'short', limit, offset });
-      res.json({ success: true, shorts: await hydratePosts(posts) });
+      const posts = await PostModel.listFiltered({ type: 'short', excludeAuthorIds, limit, offset });
+      res.json({ success: true, shorts: await hydratePosts(posts, viewerId) });
     } catch (err) {
       next(err);
     }
@@ -176,11 +348,13 @@ export const postController = {
 
   async listVision(req: Request, res: Response, next: NextFunction) {
     try {
+      const viewerId = req.user?.sub;
+      const excludeAuthorIds = viewerId ? await fetchSocialIds(`/internal/social/blocked-ids/${viewerId}`) : [];
       const limit = Math.min(Number(req.query.limit || 20), 50);
       const offset = Math.max(Number(req.query.offset || 0), 0);
       const category = req.query.category ? String(req.query.category) : undefined;
-      const posts = await PostModel.listFiltered({ type: 'vision', category, limit, offset });
-      res.json({ success: true, videos: await hydratePosts(posts) });
+      const posts = await PostModel.listFiltered({ type: 'vision', category, excludeAuthorIds, limit, offset });
+      res.json({ success: true, videos: await hydratePosts(posts, viewerId) });
     } catch (err) {
       next(err);
     }
@@ -188,10 +362,12 @@ export const postController = {
 
   async listGhostNotes(req: Request, res: Response, next: NextFunction) {
     try {
+      const viewerId = req.user?.sub;
+      const excludeAuthorIds = viewerId ? await fetchSocialIds(`/internal/social/blocked-ids/${viewerId}`) : [];
       const limit = Math.min(Number(req.query.limit || 20), 50);
       const offset = Math.max(Number(req.query.offset || 0), 0);
-      const posts = await PostModel.listFiltered({ type: 'ghost_note', limit, offset });
-      res.json({ success: true, ghostNotes: await hydratePosts(posts) });
+      const posts = await PostModel.listFiltered({ type: 'ghost_note', excludeAuthorIds, limit, offset });
+      res.json({ success: true, ghostNotes: await hydratePosts(posts, viewerId) });
     } catch (err) {
       next(err);
     }
@@ -202,7 +378,7 @@ export const postController = {
       const limit = Math.min(Number(req.query.limit || 20), 50);
       const offset = Math.max(Number(req.query.offset || 0), 0);
       const posts = await PostModel.listArchivedByAuthor(req.user!.sub, limit, offset);
-      res.json({ success: true, posts: await hydratePosts(posts) });
+      res.json({ success: true, posts: await hydratePosts(posts, req.user!.sub) });
     } catch (err) {
       next(err);
     }
@@ -210,22 +386,25 @@ export const postController = {
 
   async getById(req: Request, res: Response, next: NextFunction) {
     try {
-      const post = await PostModel.findPublishedById(req.params.id);
+      const postId = assertUuid(req.params.id, 'postId');
+      const post = await PostModel.findPublishedById(postId);
       if (!post) throw new HttpError(404, 'Post not found', 'NOT_FOUND');
+
+      const viewerId = req.user?.sub;
+      await assertCanAccessPost(post, viewerId);
 
       const mediaIds: string[] = Array.isArray(post.media_ids) ? post.media_ids : [];
       const taggedIds: string[] = Array.isArray(post.tagged_user_ids) ? post.tagged_user_ids : [];
       const media = mediaIds.length > 0 ? await MediaModel.findByIds(mediaIds) : [];
-      const userIdsToFetch = [
-        ...(post.is_anonymous ? [] : [String(post.author_id)]),
-        ...taggedIds,
-      ];
+      const userIdsToFetch = [...(post.is_anonymous ? [] : [String(post.author_id)]), ...taggedIds];
       const summaries = await getUserSummaries(redis, userIdsToFetch);
+      const isOwner = Boolean(viewerId && String(post.author_id) === viewerId);
 
       res.json({
         success: true,
         post: {
           ...post,
+          author_id: post.is_anonymous && !isOwner ? null : post.author_id,
           author: post.is_anonymous ? null : summaries.get(String(post.author_id)) || null,
           taggedUsers: taggedIds.map((id) => summaries.get(id)).filter(Boolean),
           media,
@@ -238,26 +417,39 @@ export const postController = {
 
   async update(req: Request, res: Response, next: NextFunction) {
     try {
+      const postId = assertUuid(req.params.id, 'postId');
       const patch = updatePostSchema.parse(req.body);
       const fields: Record<string, unknown> = {};
       if (patch.title !== undefined) fields.title = patch.title;
       if (patch.caption !== undefined) fields.caption = patch.caption;
       if (patch.category !== undefined) fields.category = patch.category;
       if (patch.hashtags !== undefined) fields.hashtags = JSON.stringify(patch.hashtags);
+      if (patch.taggedUserIds !== undefined) fields.tagged_user_ids = JSON.stringify(patch.taggedUserIds);
       if (patch.location !== undefined) fields.location = patch.location;
       if (patch.visibility !== undefined) fields.visibility = patch.visibility;
       if (patch.isArchived !== undefined) fields.is_archived = patch.isArchived;
 
-      const updated = await PostModel.updateByAuthor(req.params.id, req.user!.sub, fields);
+      const updated = await PostModel.updateByAuthor(postId, req.user!.sub, fields);
       if (!updated) throw new HttpError(404, 'Post not found', 'NOT_FOUND');
 
-      if (patch.isArchived === true) {
+      if (patch.isArchived === true || patch.visibility === 'private') {
         await kafkaProducer
           .publishEvent(KAFKA_TOPICS.POST_EVENTS, req.user!.sub, 'post.archived', {
             postId: String(updated.id),
             authorId: req.user!.sub,
           })
           .catch((err) => logger.error('Failed to publish post.archived', { postId: updated.id, error: err.message }));
+      } else if (patch.isArchived === false && updated.type !== 'story' && !updated.is_anonymous && updated.visibility !== 'private') {
+        await kafkaProducer
+          .publishEvent(KAFKA_TOPICS.POST_EVENTS, req.user!.sub, 'post.created', {
+            postId: String(updated.id),
+            authorId: req.user!.sub,
+            type: updated.type,
+            feedChannel: updated.feed_channel,
+            visibility: updated.visibility,
+            createdAt: new Date(String(updated.created_at)).getTime(),
+          })
+          .catch((err) => logger.error('Failed to re-publish unarchived post', { postId: updated.id, error: err.message }));
       }
 
       res.json({ success: true, post: updated });
@@ -268,12 +460,13 @@ export const postController = {
 
   async recordView(req: Request, res: Response, next: NextFunction) {
     try {
-      const postId = req.params.id;
+      const postId = assertUuid(req.params.id, 'postId');
       const post = await PostModel.findPublishedById(postId);
       if (!post) throw new HttpError(404, 'Post not found', 'NOT_FOUND');
 
       const viewerId = req.user?.sub;
-      // Record unique viewer for logged-in users (skip author viewing their own story)
+      await assertCanAccessPost(post, viewerId);
+
       if (viewerId && (post.type !== 'story' || String(post.author_id) !== viewerId)) {
         const { isNewViewer, uniqueViewersCount } = await PostModel.recordViewer(postId, viewerId);
         const viewsCount = Number(post.views_count || 0) + (isNewViewer ? 1 : 0);
@@ -297,13 +490,13 @@ export const postController = {
 
   async listViewers(req: Request, res: Response, next: NextFunction) {
     try {
-      const postId = req.params.id;
+      const postId = assertUuid(req.params.id, 'postId');
       const post = await PostModel.findPublishedById(postId);
       if (!post) throw new HttpError(404, 'Post not found', 'NOT_FOUND');
 
-      // Stories viewers list is private to the story author
-      if (post.type === 'story' && String(post.author_id) !== req.user!.sub) {
-        throw new HttpError(403, 'Only the story author can view the viewers list', 'FORBIDDEN');
+      // Individual viewer identities are strictly owner-only across all content types
+      if (String(post.author_id) !== req.user!.sub) {
+        throw new HttpError(403, 'Only the author can view the viewers list', 'FORBIDDEN');
       }
 
       const limit = Math.min(Number(req.query.limit || 50), 100);
@@ -338,15 +531,16 @@ export const postController = {
 
   async remove(req: Request, res: Response, next: NextFunction) {
     try {
-      const updated = await PostModel.softDeleteByAuthor(req.params.id, req.user!.sub);
+      const postId = assertUuid(req.params.id, 'postId');
+      const updated = await PostModel.softDeleteByAuthor(postId, req.user!.sub);
       if (!updated) throw new HttpError(404, 'Post not found', 'NOT_FOUND');
 
       await kafkaProducer
         .publishEvent(KAFKA_TOPICS.POST_EVENTS, req.user!.sub, 'post.deleted', {
-          postId: req.params.id,
+          postId,
           authorId: req.user!.sub,
         })
-        .catch((err) => logger.error('Failed to publish post.deleted', { postId: req.params.id, error: err.message }));
+        .catch((err) => logger.error('Failed to publish post.deleted', { postId, error: err.message }));
 
       res.json({ success: true });
     } catch (err) {
@@ -384,24 +578,6 @@ export const postController = {
     }
   },
 
-  async removeInternal(req: Request, res: Response, next: NextFunction) {
-    try {
-      const post = await PostModel.findPublishedById(req.params.id);
-      await PostModel.softDeleteById(req.params.id);
-      if (post) {
-        await kafkaProducer
-          .publishEvent(KAFKA_TOPICS.POST_EVENTS, String(post.author_id), 'post.deleted', {
-            postId: String(post.id),
-            authorId: String(post.author_id),
-          })
-          .catch((err) => logger.error('Failed to publish post.deleted', { postId: post.id, error: err.message }));
-      }
-      res.json({ success: true });
-    } catch (err) {
-      next(err);
-    }
-  },
-
   async queryInternal(req: Request, res: Response, next: NextFunction) {
     try {
       const limit = Math.min(Number(req.query.limit || 20), 50);
@@ -410,10 +586,21 @@ export const postController = {
         type: req.query.type ? String(req.query.type) : undefined,
         feedChannel: req.query.feedChannel ? String(req.query.feedChannel) : undefined,
         category: req.query.category ? String(req.query.category) : undefined,
+        hashtag: req.query.hashtag ? String(req.query.hashtag) : undefined,
         limit,
         offset,
       });
       res.json({ posts: await attachMedia(posts) });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async removeInternal(req: Request, res: Response, next: NextFunction) {
+    try {
+      const postId = assertUuid(req.params.id, 'postId');
+      await PostModel.softDeleteById(postId);
+      res.json({ success: true });
     } catch (err) {
       next(err);
     }

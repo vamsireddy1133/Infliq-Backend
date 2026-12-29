@@ -4,6 +4,7 @@ export interface UserSummary {
   name: string;
   avatar: string | null;
   isVerified: boolean;
+  isPrivate?: boolean;
   accountStatus: string;
 }
 
@@ -12,6 +13,10 @@ export interface JwtUserPayload {
   username: string;
   role: 'user' | 'admin' | 'moderator';
   type: 'access' | 'refresh';
+  sid?: string;
+  jti?: string;
+  iat?: number;
+  exp?: number;
 }
 
 export interface MediaJobPayload {

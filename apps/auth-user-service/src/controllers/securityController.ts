@@ -1,6 +1,12 @@
 import bcrypt from 'bcryptjs';
 import type { Request, Response, NextFunction } from 'express';
-import { HttpError } from '@infliq/shared';
+import {
+  assertUuid,
+  HttpError,
+  revokeAllUserAccessTokens,
+  revokeSessionAccess,
+} from '@infliq/shared';
+import { redis } from '../config';
 import { AuthModel, changePasswordSchema } from '../models/auth';
 import { ProfileModel } from '../models/profile';
 import { updateSecurityPrefsSchema } from '../models/settings';
@@ -64,8 +70,9 @@ export const securityController = {
       const newHash = await bcrypt.hash(newPassword, 12);
       await ProfileModel.updateProfile(user.id, { password_hash: newHash });
       await AuthModel.revokeAllUserSessions(user.id);
+      await revokeAllUserAccessTokens(redis, user.id);
 
-      res.json({ success: true, message: 'Password updated successfully' });
+      res.json({ success: true, message: 'Password updated successfully. Please sign in again.' });
     } catch (err) {
       next(err);
     }
@@ -82,8 +89,11 @@ export const securityController = {
 
   async revokeSession(req: Request, res: Response, next: NextFunction) {
     try {
-      await AuthModel.revokeSessionById(req.params.sessionId, req.user!.sub);
-      res.json({ success: true, revokedSessionId: req.params.sessionId });
+      const sessionId = assertUuid(req.params.sessionId, 'sessionId');
+      const count = await AuthModel.revokeSessionById(sessionId, req.user!.sub);
+      if (!count) throw new HttpError(404, 'Session not found', 'NOT_FOUND');
+      await revokeSessionAccess(redis, sessionId);
+      res.json({ success: true, revokedSessionId: sessionId });
     } catch (err) {
       next(err);
     }
@@ -91,8 +101,12 @@ export const securityController = {
 
   async revokeAllSessions(req: Request, res: Response, next: NextFunction) {
     try {
-      const keepSessionId = req.body?.keepSessionId ? String(req.body.keepSessionId) : undefined;
+      const rawKeep = req.query.keepSessionId || req.body?.keepSessionId;
+      const keepSessionId = rawKeep ? assertUuid(String(rawKeep), 'keepSessionId') : undefined;
       await AuthModel.revokeAllUserSessions(req.user!.sub, keepSessionId);
+      if (!keepSessionId) {
+        await revokeAllUserAccessTokens(redis, req.user!.sub);
+      }
       res.json({ success: true, message: 'All other sessions signed out' });
     } catch (err) {
       next(err);

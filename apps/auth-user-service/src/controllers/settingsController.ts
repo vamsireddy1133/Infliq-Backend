@@ -1,6 +1,7 @@
 import bcrypt from 'bcryptjs';
 import type { Request, Response, NextFunction } from 'express';
-import { HttpError } from '@infliq/shared';
+import { HttpError, revokeAllUserAccessTokens } from '@infliq/shared';
+import { db, redis } from '../config';
 import { AuthModel } from '../models/auth';
 import { ProfileModel, toUserSummary } from '../models/profile';
 import {
@@ -118,6 +119,14 @@ export const settingsController = {
   async submitVerificationRequest(req: Request, res: Response, next: NextFunction) {
     try {
       const input = verificationRequestSchema.parse(req.body);
+      const user = await ProfileModel.findById(req.user!.sub);
+      if (!user) throw new HttpError(404, 'User not found', 'NOT_FOUND');
+      if (user.is_verified) {
+        throw new HttpError(409, 'Account is already verified', 'ALREADY_VERIFIED');
+      }
+      if (!user.name || !user.bio || !user.avatar) {
+        throw new HttpError(400, 'Complete your name, bio, and profile photo before applying for verification', 'PROFILE_INCOMPLETE');
+      }
       const existing = await SettingsModel.getLatestVerificationRequest(req.user!.sub);
       if (existing && existing.status === 'pending') {
         throw new HttpError(409, 'A verification request is already pending review', 'CONFLICT');
@@ -161,6 +170,12 @@ export const settingsController = {
 
   async deactivateAccount(req: Request, res: Response, next: NextFunction) {
     try {
+      const { password } = deleteAccountSchema.parse(req.body);
+      const user = await ProfileModel.findById(req.user!.sub);
+      if (!user) throw new HttpError(404, 'User not found', 'NOT_FOUND');
+      const valid = await bcrypt.compare(password, user.password_hash);
+      if (!valid) throw new HttpError(401, 'Password is incorrect', 'INVALID_CREDENTIALS');
+
       const updated = await ProfileModel.updateProfile(req.user!.sub, {
         account_status: 'deactivated',
         deactivated_at: new Date(),
@@ -168,6 +183,7 @@ export const settingsController = {
       if (!updated) throw new HttpError(404, 'User not found', 'NOT_FOUND');
       await syncUserSummaryCache(toUserSummary(updated));
       await AuthModel.revokeAllUserSessions(updated.id);
+      await revokeAllUserAccessTokens(redis, updated.id);
       res.json({ success: true, status: 'deactivated' });
     } catch (err) {
       next(err);
@@ -190,12 +206,30 @@ export const settingsController = {
       });
       await syncUserSummaryCache(toUserSummary(updated));
       await AuthModel.revokeAllUserSessions(user.id);
+      await revokeAllUserAccessTokens(redis, user.id);
 
       res.status(202).json({
         success: true,
         status: 'scheduled',
         scheduledFor: deletion.scheduled_for,
       });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async cancelAccountDeletion(req: Request, res: Response, next: NextFunction) {
+    try {
+      const userId = req.user!.sub;
+      await db('account_deletion_requests')
+        .where({ user_id: userId, status: 'scheduled' })
+        .update({ status: 'cancelled' });
+      const updated = await ProfileModel.updateProfile(userId, {
+        account_status: 'active',
+        deactivated_at: null,
+      });
+      if (updated) await syncUserSummaryCache(toUserSummary(updated));
+      res.json({ success: true, status: 'active', message: 'Scheduled account deletion cancelled' });
     } catch (err) {
       next(err);
     }

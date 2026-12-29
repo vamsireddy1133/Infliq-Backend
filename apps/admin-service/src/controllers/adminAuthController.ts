@@ -1,6 +1,6 @@
 import bcrypt from 'bcryptjs';
 import type { Request, Response, NextFunction } from 'express';
-import { HttpError, signAccessToken } from '@infliq/shared';
+import { HttpError, signAccessToken, timingSafeEqualStr } from '@infliq/shared';
 import { ADMIN_JWT_SECRET } from '../config';
 import { adminBootstrapSchema, adminLoginSchema, AdminModel } from '../models/admin';
 
@@ -8,6 +8,13 @@ export const adminAuthController = {
   // Creates the initial super_admin ONLY when no admins exist in infliq_admin
   async bootstrap(req: Request, res: Response, next: NextFunction) {
     try {
+      const requiredBootstrapSecret = process.env.ADMIN_BOOTSTRAP_SECRET?.trim();
+      if (process.env.NODE_ENV === 'production' || requiredBootstrapSecret) {
+        const provided = String(req.headers['x-bootstrap-secret'] || '');
+        if (!requiredBootstrapSecret || !provided || !timingSafeEqualStr(provided, requiredBootstrapSecret)) {
+          throw new HttpError(403, 'Valid x-bootstrap-secret header is required for admin bootstrap', 'FORBIDDEN');
+        }
+      }
       const existingCount = await AdminModel.countAll();
       if (existingCount > 0) {
         throw new HttpError(403, 'Admin bootstrap already completed', 'FORBIDDEN');

@@ -1,51 +1,137 @@
 import type { Request, Response, NextFunction } from 'express';
 import { getUserSummaries } from '@infliq/shared';
-import { redis } from '../config';
+import { ENGAGEMENT_SERVICE_URL, redis } from '../config';
 import { TimelineModel } from '../models/timeline';
 import {
+  fetchBlockedIds,
   fetchCachedChannelPosts,
   fetchFollowedCelebrityPosts,
+  fetchMutedIds,
   fetchPostsBatch,
   rebuildHomeTimeline,
 } from '../services/fanoutService';
 
-async function hydrateFeedPosts(posts: Array<Record<string, unknown>>) {
-  if (posts.length === 0) return [];
-  const authorIds = posts.filter((p) => !p.is_anonymous).map((p) => String(p.author_id));
-  const summaries = await getUserSummaries(redis, authorIds);
-  return posts.map((p) => ({
-    ...p,
-    author: p.is_anonymous ? null : summaries.get(String(p.author_id)) || null,
-  }));
+async function fetchEngagementMetrics(
+  postIds: string[],
+  authHeader?: string
+): Promise<Record<string, Record<string, unknown>>> {
+  if (postIds.length === 0) return {};
+  try {
+    const res = await fetch(`${ENGAGEMENT_SERVICE_URL}/api/engagement/posts/metrics`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(authHeader ? { Authorization: authHeader } : {}),
+      },
+      body: JSON.stringify({ postIds: postIds.slice(0, 100) }),
+      signal: AbortSignal.timeout(3000),
+    });
+    if (!res.ok) return {};
+    const data = (await res.json()) as { metrics?: Record<string, Record<string, unknown>> };
+    return data.metrics || {};
+  } catch {
+    return {};
+  }
 }
 
-// Covers Mobile & Web Figma feeds: Home, Verified, Global Pulse, Ghost Notes, Explore, Shorts, Vision
+async function hydrateFeedPosts(
+  posts: Array<Record<string, unknown>>,
+  viewerId?: string,
+  authHeader?: string
+) {
+  if (posts.length === 0) return [];
+  const authorIds = posts.filter((p) => !p.is_anonymous).map((p) => String(p.author_id));
+  const postIds = posts.map((p) => String(p.id));
+  const [summaries, metricsMap] = await Promise.all([
+    getUserSummaries(redis, authorIds),
+    fetchEngagementMetrics(postIds, authHeader),
+  ]);
+
+  return posts.map((p) => {
+    const isAnon = Boolean(p.is_anonymous);
+    const isOwner = Boolean(viewerId && String(p.author_id) === viewerId);
+    const metrics = metricsMap[String(p.id)] || {
+      likesCount: 0,
+      commentsCount: 0,
+      sharesCount: 0,
+      savesCount: 0,
+      isLiked: false,
+      isSaved: false,
+    };
+    return {
+      ...p,
+      author_id: isAnon && !isOwner ? null : p.author_id,
+      author: isAnon ? null : summaries.get(String(p.author_id)) || null,
+      ...metrics,
+    };
+  });
+}
+
 export const feedController = {
   async getHomeFeed(req: Request, res: Response, next: NextFunction) {
     try {
       const userId = req.user!.sub;
       const limit = Math.min(Number(req.query.limit || 20), 50);
       const offset = Math.max(Number(req.query.offset || 0), 0);
+      const refresh = req.query.refresh === 'true';
 
-      const cachedPostIds = await TimelineModel.getPostIds(userId, offset, limit);
-      const [basePosts, celebrityPosts] = await Promise.all([
-        cachedPostIds.length > 0 ? fetchPostsBatch(cachedPostIds) : rebuildHomeTimeline(userId, limit),
-        offset === 0 ? fetchFollowedCelebrityPosts(userId, limit) : Promise.resolve([]),
+      if (refresh && offset === 0) {
+        await TimelineModel.clearTimeline(userId);
+      }
+
+      const [timelineExists, cachedPostIds, blockedSet, mutedSet] = await Promise.all([
+        TimelineModel.exists(userId),
+        TimelineModel.getPostIds(userId, offset, limit),
+        fetchBlockedIds(userId),
+        fetchMutedIds(userId),
       ]);
 
-      // Merge normal fan-out timeline with pulled celebrity posts, deduplicate & sort newest-first
+      // Fix infinite scroll loop: only rebuild when offset === 0 and timeline is cold
+      let basePosts: Array<Record<string, unknown>> = [];
+      let source = 'hybrid_redis_cache';
+      let followingCount: number | undefined;
+
+      if (cachedPostIds.length > 0) {
+        basePosts = await fetchPostsBatch(cachedPostIds);
+      } else if (offset === 0 && !timelineExists) {
+        const rebuilt = await rebuildHomeTimeline(userId, limit);
+        basePosts = rebuilt.posts;
+        followingCount = rebuilt.followingCount;
+        source = 'rebuilt';
+      } else {
+        // Past end of timeline -> return empty page cleanly
+        res.json({
+          success: true,
+          source: 'end_of_timeline',
+          hasMore: false,
+          nextOffset: offset,
+          posts: [],
+        });
+        return;
+      }
+
+      const celebrityPosts = offset === 0 ? await fetchFollowedCelebrityPosts(userId, limit) : [];
+
       const mergedMap = new Map<string, Record<string, unknown>>();
       for (const p of [...basePosts, ...celebrityPosts]) {
+        const authorId = String(p.author_id || '');
+        if (authorId && authorId !== userId && (blockedSet.has(authorId) || mutedSet.has(authorId))) continue;
+        if (p.visibility === 'private' && authorId !== userId) continue;
+        if (p.is_anonymous && authorId !== userId) continue;
         mergedMap.set(String(p.id), p);
       }
+
       const posts = Array.from(mergedMap.values())
         .sort((a, b) => new Date(String(b.created_at)).getTime() - new Date(String(a.created_at)).getTime())
         .slice(0, limit);
 
       res.json({
         success: true,
-        source: cachedPostIds.length > 0 ? 'hybrid_redis_cache' : 'rebuilt',
-        posts: await hydrateFeedPosts(posts),
+        source,
+        hasMore: posts.length === limit,
+        nextOffset: offset + posts.length,
+        ...(followingCount !== undefined ? { followingCount } : {}),
+        posts: await hydrateFeedPosts(posts, userId, req.headers.authorization),
       });
     } catch (err) {
       next(err);
@@ -56,13 +142,23 @@ export const feedController = {
     try {
       const limit = Math.min(Number(req.query.limit || 20), 50);
       const offset = Math.max(Number(req.query.offset || 0), 0);
+      const bypassCache = req.query.refresh === 'true';
       const { posts, cached } = await fetchCachedChannelPosts({
         cacheKey: `feed:channel:verified:${offset}:${limit}`,
         feedChannel: 'verified',
         limit,
         offset,
+        bypassCache,
       });
-      res.json({ success: true, source: cached ? 'redis_cache' : 'upstream', posts: await hydrateFeedPosts(posts) });
+      const viewerId = req.user?.sub;
+      const blockedSet = viewerId ? await fetchBlockedIds(viewerId) : new Set<string>();
+      const visible = posts.filter((p) => !blockedSet.has(String(p.author_id || '')));
+      res.json({
+        success: true,
+        source: cached ? 'redis_cache' : 'upstream',
+        hasMore: posts.length === limit,
+        posts: await hydrateFeedPosts(visible, viewerId, req.headers.authorization),
+      });
     } catch (err) {
       next(err);
     }
@@ -72,13 +168,23 @@ export const feedController = {
     try {
       const limit = Math.min(Number(req.query.limit || 20), 50);
       const offset = Math.max(Number(req.query.offset || 0), 0);
+      const bypassCache = req.query.refresh === 'true';
       const { posts, cached } = await fetchCachedChannelPosts({
         cacheKey: `feed:channel:global_pulse:${offset}:${limit}`,
         feedChannel: 'global_pulse',
         limit,
         offset,
+        bypassCache,
       });
-      res.json({ success: true, source: cached ? 'redis_cache' : 'upstream', posts: await hydrateFeedPosts(posts) });
+      const viewerId = req.user?.sub;
+      const blockedSet = viewerId ? await fetchBlockedIds(viewerId) : new Set<string>();
+      const visible = posts.filter((p) => !blockedSet.has(String(p.author_id || '')));
+      res.json({
+        success: true,
+        source: cached ? 'redis_cache' : 'upstream',
+        hasMore: posts.length === limit,
+        posts: await hydrateFeedPosts(visible, viewerId, req.headers.authorization),
+      });
     } catch (err) {
       next(err);
     }
@@ -88,13 +194,23 @@ export const feedController = {
     try {
       const limit = Math.min(Number(req.query.limit || 20), 50);
       const offset = Math.max(Number(req.query.offset || 0), 0);
+      const bypassCache = req.query.refresh === 'true';
       const { posts, cached } = await fetchCachedChannelPosts({
         cacheKey: `feed:channel:ghost_note:${offset}:${limit}`,
         feedChannel: 'ghost_note',
         limit,
         offset,
+        bypassCache,
       });
-      res.json({ success: true, source: cached ? 'redis_cache' : 'upstream', posts: await hydrateFeedPosts(posts) });
+      const viewerId = req.user?.sub;
+      const blockedSet = viewerId ? await fetchBlockedIds(viewerId) : new Set<string>();
+      const visible = posts.filter((p) => !blockedSet.has(String(p.author_id || '')));
+      res.json({
+        success: true,
+        source: cached ? 'redis_cache' : 'upstream',
+        hasMore: posts.length === limit,
+        posts: await hydrateFeedPosts(visible, viewerId, req.headers.authorization),
+      });
     } catch (err) {
       next(err);
     }
@@ -105,17 +221,37 @@ export const feedController = {
       const limit = Math.min(Number(req.query.limit || 24), 50);
       const offset = Math.max(Number(req.query.offset || 0), 0);
       const category = req.query.category ? String(req.query.category) : undefined;
+      const hashtag = req.query.hashtag ? String(req.query.hashtag) : undefined;
       const tab = req.query.tab ? String(req.query.tab) : undefined;
-      const feedChannel = tab === 'verified' ? 'verified' : tab === 'ghost_note' ? 'ghost_note' : undefined;
+      const bypassCache = req.query.refresh === 'true';
+
+      const feedChannel =
+        tab === 'verified'
+          ? 'verified'
+          : tab === 'ghost_note'
+            ? 'ghost_note'
+            : tab === 'global_pulse'
+              ? 'global_pulse'
+              : undefined;
 
       const { posts, cached } = await fetchCachedChannelPosts({
-        cacheKey: `feed:explore:${tab || 'all'}:${category || 'all'}:${offset}:${limit}`,
+        cacheKey: `feed:explore:${tab || 'all'}:${category || 'all'}:${hashtag || 'none'}:${offset}:${limit}`,
         feedChannel,
         category,
+        hashtag,
         limit,
         offset,
+        bypassCache,
       });
-      res.json({ success: true, source: cached ? 'redis_cache' : 'upstream', posts: await hydrateFeedPosts(posts) });
+      const viewerId = req.user?.sub;
+      const blockedSet = viewerId ? await fetchBlockedIds(viewerId) : new Set<string>();
+      const visible = posts.filter((p) => !blockedSet.has(String(p.author_id || '')));
+      res.json({
+        success: true,
+        source: cached ? 'redis_cache' : 'upstream',
+        hasMore: posts.length === limit,
+        posts: await hydrateFeedPosts(visible, viewerId, req.headers.authorization),
+      });
     } catch (err) {
       next(err);
     }
@@ -125,13 +261,23 @@ export const feedController = {
     try {
       const limit = Math.min(Number(req.query.limit || 20), 50);
       const offset = Math.max(Number(req.query.offset || 0), 0);
+      const bypassCache = req.query.refresh === 'true';
       const { posts, cached } = await fetchCachedChannelPosts({
         cacheKey: `feed:shorts:${offset}:${limit}`,
         type: 'short',
         limit,
         offset,
+        bypassCache,
       });
-      res.json({ success: true, source: cached ? 'redis_cache' : 'upstream', shorts: await hydrateFeedPosts(posts) });
+      const viewerId = req.user?.sub;
+      const blockedSet = viewerId ? await fetchBlockedIds(viewerId) : new Set<string>();
+      const visible = posts.filter((p) => !blockedSet.has(String(p.author_id || '')));
+      res.json({
+        success: true,
+        source: cached ? 'redis_cache' : 'upstream',
+        hasMore: posts.length === limit,
+        shorts: await hydrateFeedPosts(visible, viewerId, req.headers.authorization),
+      });
     } catch (err) {
       next(err);
     }
@@ -142,14 +288,24 @@ export const feedController = {
       const limit = Math.min(Number(req.query.limit || 20), 50);
       const offset = Math.max(Number(req.query.offset || 0), 0);
       const category = req.query.category ? String(req.query.category) : undefined;
+      const bypassCache = req.query.refresh === 'true';
       const { posts, cached } = await fetchCachedChannelPosts({
         cacheKey: `feed:vision:${category || 'all'}:${offset}:${limit}`,
         type: 'vision',
         category,
         limit,
         offset,
+        bypassCache,
       });
-      res.json({ success: true, source: cached ? 'redis_cache' : 'upstream', videos: await hydrateFeedPosts(posts) });
+      const viewerId = req.user?.sub;
+      const blockedSet = viewerId ? await fetchBlockedIds(viewerId) : new Set<string>();
+      const visible = posts.filter((p) => !blockedSet.has(String(p.author_id || '')));
+      res.json({
+        success: true,
+        source: cached ? 'redis_cache' : 'upstream',
+        hasMore: posts.length === limit,
+        videos: await hydrateFeedPosts(visible, viewerId, req.headers.authorization),
+      });
     } catch (err) {
       next(err);
     }

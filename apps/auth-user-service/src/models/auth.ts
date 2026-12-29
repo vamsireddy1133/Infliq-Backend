@@ -2,8 +2,58 @@ import crypto from 'crypto';
 import { z } from 'zod';
 import { db } from '../config';
 
+const RESERVED_USERNAMES = new Set([
+  'admin',
+  'administrator',
+  'support',
+  'infliq',
+  'moderator',
+  'mod',
+  'system',
+  'root',
+  'help',
+  'official',
+  'api',
+  'login',
+  'register',
+  'signup',
+  'signin',
+  'settings',
+  'explore',
+  'feed',
+  'stories',
+  'notifications',
+  'messages',
+  'profile',
+  'security',
+  'verified',
+]);
+
+export const usernameValidator = z
+  .string()
+  .trim()
+  .min(3, 'Username must be at least 3 characters')
+  .max(40, 'Username must be at most 40 characters')
+  .regex(/^[a-zA-Z0-9._]+$/, 'Only letters, numbers, dots (.) and underscores (_) are allowed')
+  .refine((v) => !v.startsWith('.') && !v.endsWith('.') && !v.includes('..'), {
+    message: 'Username cannot start/end with a dot or contain consecutive dots',
+  })
+  .refine((v) => !RESERVED_USERNAMES.has(v.toLowerCase()), {
+    message: 'This username is reserved',
+  });
+
+export const strongPasswordValidator = z
+  .string()
+  .min(8, 'Password must be at least 8 characters')
+  .max(128)
+  .refine((v) => /[A-Za-z]/.test(v) && /\d/.test(v), {
+    message: 'Password must include at least one letter and one number',
+  });
+
+export const checkUsernameSchema = usernameValidator;
+
 export const sendOtpSchema = z.object({
-  target: z.string().min(5).max(255), // phone number or email
+  target: z.string().min(5).max(255),
   purpose: z.enum(['register', 'reset_password', 'login', 'verify_contact']),
 });
 
@@ -13,14 +63,14 @@ export const verifyOtpSchema = z.object({
   code: z.string().min(4).max(8),
 });
 
-// Supports BOTH Mobile (phone + otp + username + password + confirmPassword) AND Web (email/phone + username + password)
 export const registerSchema = z
   .object({
-    username: z.string().min(3).max(40).regex(/^[a-zA-Z0-9._]+$/),
+    username: usernameValidator,
     email: z.string().email().optional(),
     phone: z.string().min(6).max(32).optional(),
     otp: z.string().min(4).max(8).optional(),
-    password: z.string().min(8).max(128),
+    verificationToken: z.string().min(16).max(128).optional(),
+    password: strongPasswordValidator,
     confirmPassword: z.string().min(8).max(128).optional(),
     name: z.string().min(1).max(120).optional(),
     deviceName: z.string().max(120).optional(),
@@ -29,29 +79,43 @@ export const registerSchema = z
   .refine((d) => Boolean(d.email || d.phone), {
     message: 'Either email or mobile number (phone) is required',
   })
+  .refine((d) => Boolean(d.otp || d.verificationToken), {
+    message: 'OTP verification is required to register',
+    path: ['otp'],
+  })
   .refine((d) => !d.confirmPassword || d.password === d.confirmPassword, {
     message: 'Passwords do not match',
     path: ['confirmPassword'],
   });
 
 export const loginSchema = z.object({
-  identifier: z.string().min(1), // username, email, or mobile number
+  identifier: z.string().min(1),
   password: z.string().min(1),
   rememberMe: z.boolean().default(true),
   deviceName: z.string().max(120).optional(),
   deviceType: z.enum(['web', 'ios', 'android']).default('web'),
 });
 
+export const verify2faLoginSchema = z.object({
+  challengeToken: z.string().min(16).max(128),
+  code: z.string().min(4).max(8),
+});
+
 export const forgotPasswordSchema = z.object({
-  identifier: z.string().min(3).max(255), // email or mobile number
+  identifier: z.string().min(3).max(255),
 });
 
 export const resetPasswordSchema = z
   .object({
     identifier: z.string().min(3).max(255),
-    code: z.string().min(4).max(8),
-    newPassword: z.string().min(8).max(128),
+    code: z.string().min(4).max(8).optional(),
+    verificationToken: z.string().min(16).max(128).optional(),
+    newPassword: strongPasswordValidator,
     confirmPassword: z.string().min(8).max(128).optional(),
+  })
+  .refine((d) => Boolean(d.code || d.verificationToken), {
+    message: 'Verification code or verificationToken is required',
+    path: ['code'],
   })
   .refine((d) => !d.confirmPassword || d.newPassword === d.confirmPassword, {
     message: 'Passwords do not match',
@@ -61,20 +125,13 @@ export const resetPasswordSchema = z
 export const changePasswordSchema = z
   .object({
     currentPassword: z.string().min(1),
-    newPassword: z.string().min(8).max(128),
+    newPassword: strongPasswordValidator,
     confirmPassword: z.string().min(8).max(128),
   })
   .refine((d) => d.newPassword === d.confirmPassword, {
     message: 'Passwords do not match',
     path: ['confirmPassword'],
   });
-
-export const checkUsernameSchema = z
-  .string()
-  .trim()
-  .min(3, 'Username must be at least 3 characters')
-  .max(40, 'Username must be at most 40 characters')
-  .regex(/^[a-zA-Z0-9._]+$/, 'Only letters, numbers, dots (.) and underscores (_) are allowed');
 
 export function hashToken(raw: string): string {
   return crypto.createHash('sha256').update(raw).digest('hex');
@@ -90,17 +147,19 @@ export const AuthModel = {
     return new Set((rows as Array<{ username: string }>).map((r) => String(r.username).toLowerCase()));
   },
 
-  findConflict(params: { username: string; email?: string; phone?: string }) {
+  findConflict(params: { username?: string; email?: string; phone?: string; excludeUserId?: string }) {
     return db('users')
       .where((qb) => {
-        qb.whereRaw('LOWER(username) = LOWER(?)', [params.username]);
+        if (params.username) qb.orWhereRaw('LOWER(username) = LOWER(?)', [params.username]);
         if (params.email) qb.orWhereRaw('LOWER(email) = LOWER(?)', [params.email]);
         if (params.phone) qb.orWhere('phone', params.phone);
+      })
+      .modify((qb) => {
+        if (params.excludeUserId) qb.andWhereNot({ id: params.excludeUserId });
       })
       .first();
   },
 
-  // Matches Web & Mobile Login ("Username / Email / Mobile")
   findByIdentifier(identifier: string) {
     const trimmed = identifier.trim();
     return db('users')
@@ -146,21 +205,31 @@ export const AuthModel = {
     return session;
   },
 
-  findValidRefreshToken(tokenHash: string) {
-    return db('refresh_tokens')
+  /**
+   * Atomic refresh token consumption — prevents concurrent rotation races.
+   */
+  async consumeRefreshTokenAtomic(tokenHash: string) {
+    const [consumed] = await db('refresh_tokens')
       .where({ token_hash: tokenHash, revoked: false })
       .andWhere('expires_at', '>', new Date())
-      .first();
+      .update({ revoked: true, last_active_at: db.fn.now() })
+      .returning('*');
+    return consumed || null;
+  },
+
+  findRefreshTokenAnyState(tokenHash: string) {
+    return db('refresh_tokens').where({ token_hash: tokenHash }).first();
   },
 
   revokeSessionById(id: string, userId?: string) {
-    const query = db('refresh_tokens').where({ id });
+    const query = db('refresh_tokens').where({ id, revoked: false });
     if (userId) query.andWhere({ user_id: userId });
     return query.update({ revoked: true });
   },
 
-  revokeRefreshTokenByHash(tokenHash: string) {
-    return db('refresh_tokens').where({ token_hash: tokenHash }).update({ revoked: true });
+  async revokeRefreshTokenByHash(tokenHash: string) {
+    const [row] = await db('refresh_tokens').where({ token_hash: tokenHash }).update({ revoked: true }).returning('*');
+    return row || null;
   },
 
   revokeAllUserSessions(userId: string, exceptSessionId?: string) {

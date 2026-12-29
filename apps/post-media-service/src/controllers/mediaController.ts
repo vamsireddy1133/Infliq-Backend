@@ -21,7 +21,7 @@ export const mediaController = {
         cdn_url: cdnUrl,
       });
 
-      const uploadUrl = await createPresignedUploadUrl(s3Key, mimeType, 300);
+      const uploadUrl = await createPresignedUploadUrl(s3Key, mimeType, sizeBytes, 300);
       res.json({ success: true, mediaId: asset.id, s3Key, uploadUrl, cdnUrl, expiresInSeconds: 300 });
     } catch (err) {
       next(err);

@@ -20,5 +20,6 @@ router.post('/me/data-export', authenticate, mainController.settings.requestData
 router.get('/me/data-export', authenticate, mainController.settings.listDataExports);
 router.post('/me/deactivate', authenticate, mainController.settings.deactivateAccount);
 router.post('/me/delete-request', authenticate, mainController.settings.requestAccountDeletion);
+router.delete('/me/delete-request', authenticate, mainController.settings.cancelAccountDeletion);
 
 export default router;

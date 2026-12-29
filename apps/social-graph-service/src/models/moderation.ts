@@ -8,6 +8,25 @@ export const ModerationModel = {
       .first();
   },
 
+  async getAllBlockedIds(userId: string): Promise<string[]> {
+    const rows = await db('blocks')
+      .select('blocker_id', 'blocked_id')
+      .where({ blocker_id: userId })
+      .orWhere({ blocked_id: userId })
+      .limit(1000);
+    const ids = new Set<string>();
+    for (const r of rows as Array<{ blocker_id: string; blocked_id: string }>) {
+      const other = String(r.blocker_id) === userId ? String(r.blocked_id) : String(r.blocker_id);
+      if (other && other !== userId) ids.add(other);
+    }
+    return Array.from(ids);
+  },
+
+  async getMutedIds(userId: string): Promise<string[]> {
+    const rows = await db('mutes').select('muted_id').where({ muter_id: userId }).limit(1000);
+    return (rows as Array<{ muted_id: string }>).map((r) => String(r.muted_id));
+  },
+
   blockAndSeverFollows(blockerId: string, blockedId: string) {
     return db.transaction(async (trx) => {
       await trx('blocks')

@@ -82,6 +82,17 @@ export async function startNotificationConsumer(): Promise<KafkaConsumerHandle |
             targetId: actorId,
           });
           break;
+        case 'post.shared':
+          await dispatchNotification({
+            userId: recipientId,
+            actorId,
+            type: 'share',
+            title: 'Shared Post',
+            body: '{actor} shared a post with you',
+            targetType: 'post',
+            targetId: p.postId ? String(p.postId) : null,
+          });
+          break;
         default:
           break;
       }

@@ -6,6 +6,7 @@ const router = Router();
 
 // Follow / Friend Requests
 router.post('/requests/:targetUserId', authenticate, mainController.requestAndPrivacy.sendRequest);
+router.delete('/requests/:targetUserId', authenticate, mainController.requestAndPrivacy.cancelRequest);
 router.get('/requests/incoming', authenticate, mainController.requestAndPrivacy.listIncoming);
 router.get('/requests/outgoing', authenticate, mainController.requestAndPrivacy.listOutgoing);
 router.post('/requests/:requestId/accept', authenticate, mainController.requestAndPrivacy.acceptRequest);

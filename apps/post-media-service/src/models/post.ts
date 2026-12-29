@@ -1,42 +1,64 @@
 import { z } from 'zod';
 import { db } from '../config';
 
-// Matches all 6 Figma post types (Web 3:53739 & 3:55799) + Mobile Final Post (4:21505) + Vision (133:14513)
-export const createPostSchema = z.object({
-  type: z.enum(['post', 'short', 'story', 'vision', 'ghost_note', 'verified_voice']).default('post'),
-  feedChannel: z.enum(['general', 'verified', 'global_pulse', 'ghost_note']).default('general'),
-  title: z.string().max(200).default(''),
-  caption: z.string().max(2200).default(''),
-  category: z.string().max(60).default(''),
-  hashtags: z.array(z.string().max(60)).max(30).default([]),
-  mediaIds: z.array(z.string().uuid()).max(10).default([]),
-  location: z.string().max(140).default(''),
-  taggedUserIds: z.array(z.string().uuid()).max(30).default([]),
-  audioTrack: z
-    .object({
-      id: z.string().max(80).optional(),
-      title: z.string().max(120),
-      artist: z.string().max(120).optional(),
-      url: z.string().url().optional(),
-    })
-    .nullable()
-    .optional(),
-  filterMetadata: z.record(z.unknown()).nullable().optional(),
-  communityId: z.string().uuid().nullable().optional(),
-  isAnonymous: z.boolean().default(false),
-  durationSeconds: z.number().int().positive().max(14400).nullable().optional(),
-  visibility: z.enum(['public', 'followers', 'private']).default('public'),
-});
+export const createPostSchema = z
+  .object({
+    type: z.enum(['post', 'short', 'story', 'vision', 'ghost_note', 'verified_voice']).default('post'),
+    feedChannel: z.enum(['general', 'verified', 'global_pulse', 'ghost_note']).default('general'),
+    title: z.string().max(200).default(''),
+    caption: z.string().max(2200).default(''),
+    category: z.string().max(60).default(''),
+    hashtags: z.array(z.string().max(60)).max(30).default([]),
+    mediaIds: z.array(z.string().uuid()).max(10).default([]),
+    location: z.string().max(140).default(''),
+    taggedUserIds: z.array(z.string().uuid()).max(30).default([]),
+    audioTrack: z
+      .object({
+        id: z.string().max(80).optional(),
+        title: z.string().max(120),
+        artist: z.string().max(120).optional(),
+        url: z.string().url().optional(),
+      })
+      .nullable()
+      .optional(),
+    filterMetadata: z.record(z.unknown()).nullable().optional(),
+    communityId: z.string().uuid().nullable().optional(),
+    isAnonymous: z.boolean().default(false),
+    durationSeconds: z.number().int().positive().max(14400).nullable().optional(),
+    visibility: z.enum(['public', 'followers', 'private']).default('public'),
+  })
+  .superRefine((val, ctx) => {
+    if (val.type === 'story' && val.durationSeconds && val.durationSeconds > 60) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['durationSeconds'],
+        message: 'Story video duration cannot exceed 60 seconds',
+      });
+    }
+    if (val.type === 'story' && val.mediaIds.length > 1) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['mediaIds'],
+        message: 'Each story slide supports at most 1 media item',
+      });
+    }
+  });
 
 export const updatePostSchema = z.object({
   title: z.string().max(200).optional(),
   caption: z.string().max(2200).optional(),
   category: z.string().max(60).optional(),
   hashtags: z.array(z.string().max(60)).max(30).optional(),
+  taggedUserIds: z.array(z.string().uuid()).max(30).optional(),
   location: z.string().max(140).optional(),
   visibility: z.enum(['public', 'followers', 'private']).optional(),
   isArchived: z.boolean().optional(),
 });
+
+export function extractHashtagsFromText(text: string): string[] {
+  const matches = text.match(/#([a-zA-Z0-9_]{1,50})/g) || [];
+  return Array.from(new Set(matches.map((m) => m.slice(1).toLowerCase())));
+}
 
 export const PostModel = {
   async create(data: Record<string, unknown>) {
@@ -50,6 +72,9 @@ export const PostModel = {
     communityId?: string;
     authorId?: string;
     category?: string;
+    hashtag?: string;
+    location?: string;
+    excludeAuthorIds?: string[];
     activeStoriesOnly?: boolean;
     limit: number;
     offset: number;
@@ -60,18 +85,48 @@ export const PostModel = {
       .limit(params.limit)
       .offset(params.offset);
 
-    if (params.type) {
+    if (params.type && params.type !== 'story') {
       query.andWhere({ type: params.type });
-    } else {
-      // Stories belong exclusively to /api/posts/stories (or explicit ?type=story), never mixed into general posts/feeds
+    } else if (!params.activeStoriesOnly) {
       query.andWhereNot({ type: 'story' });
+    } else {
+      query.andWhere({ type: 'story' });
     }
     if (params.feedChannel) query.andWhere({ feed_channel: params.feedChannel });
     if (params.communityId) query.andWhere({ community_id: params.communityId });
     if (params.authorId) query.andWhere({ author_id: params.authorId });
     if (params.category) query.andWhere({ category: params.category });
-    if (params.activeStoriesOnly) {
-      query.andWhere((qb) => qb.whereNull('expires_at').orWhere('expires_at', '>', new Date()));
+    if (params.hashtag) {
+      query.andWhereRaw('LOWER(hashtags::text) LIKE LOWER(?)', [`%"${params.hashtag.replace(/^#/, '')}"%`]);
+    }
+    if (params.location) {
+      query.andWhereRaw('LOWER(location) LIKE LOWER(?)', [`%${params.location.trim()}%`]);
+    }
+    if (params.excludeAuthorIds && params.excludeAuthorIds.length > 0) {
+      query.whereNotIn('author_id', params.excludeAuthorIds);
+    }
+    // Always exclude expired ephemeral posts (stories & 24h ghost notes)
+    query.andWhere((qb) => qb.whereNull('expires_at').orWhere('expires_at', '>', new Date()));
+    return query;
+  },
+
+  searchPosts(q: string, excludeAuthorIds: string[], limit: number, offset: number) {
+    const pattern = `%${q.trim()}%`;
+    const query = db('posts')
+      .where({ status: 'published', visibility: 'public', is_archived: false })
+      .andWhereNot({ type: 'story' })
+      .andWhere((qb) => qb.whereNull('expires_at').orWhere('expires_at', '>', new Date()))
+      .andWhere((qb) => {
+        qb.whereRaw('LOWER(caption) LIKE LOWER(?)', [pattern])
+          .orWhereRaw('LOWER(title) LIKE LOWER(?)', [pattern])
+          .orWhereRaw('LOWER(hashtags::text) LIKE LOWER(?)', [pattern])
+          .orWhereRaw('LOWER(location) LIKE LOWER(?)', [pattern]);
+      })
+      .orderBy('created_at', 'desc')
+      .limit(limit)
+      .offset(offset);
+    if (excludeAuthorIds.length > 0) {
+      query.whereNotIn('author_id', excludeAuthorIds);
     }
     return query;
   },
@@ -81,6 +136,16 @@ export const PostModel = {
       .where({ author_id: authorId, is_archived: true })
       .andWhereNot({ status: 'removed' })
       .orderBy('updated_at', 'desc')
+      .limit(limit)
+      .offset(offset);
+  },
+
+  listExpiredStoriesByAuthor(authorId: string, limit: number, offset: number) {
+    return db('posts')
+      .where({ author_id: authorId, type: 'story' })
+      .andWhereNot({ status: 'removed' })
+      .andWhere((qb) => qb.where('expires_at', '<=', new Date()).orWhere({ is_archived: true }))
+      .orderBy('created_at', 'desc')
       .limit(limit)
       .offset(offset);
   },
@@ -96,21 +161,33 @@ export const PostModel = {
   findPublishedByAuthors(authorIds: string[], limit: number) {
     return db('posts')
       .whereIn('author_id', authorIds)
-      .andWhere({ status: 'published', is_archived: false })
+      .andWhere({ status: 'published', is_archived: false, is_anonymous: false })
+      .whereIn('visibility', ['public', 'followers'])
       .andWhereNot({ type: 'story' })
+      .andWhere((qb) => qb.whereNull('expires_at').orWhere('expires_at', '>', new Date()))
       .orderBy('created_at', 'desc')
       .limit(limit);
   },
 
-  listActiveStoriesByAuthors(authorIds: string[], limit: number) {
-    if (authorIds.length === 0) return Promise.resolve([]);
-    return db('posts')
-      .whereIn('author_id', authorIds)
-      .andWhere({ type: 'story', status: 'published', is_archived: false })
-      .whereIn('visibility', ['public', 'followers'])
-      .andWhere((qb) => qb.whereNull('expires_at').orWhere('expires_at', '>', new Date()))
-      .orderBy('created_at', 'desc')
-      .limit(limit);
+  async listActiveStoriesForViewer(viewerId: string, followingIds: string[], limit: number) {
+    // Always fetch owner's active stories first (including private) so SQL LIMIT never drops own story
+    const [ownStories, followedStories] = await Promise.all([
+      db('posts')
+        .where({ author_id: viewerId, type: 'story', status: 'published', is_archived: false })
+        .andWhere((qb) => qb.whereNull('expires_at').orWhere('expires_at', '>', new Date()))
+        .orderBy('created_at', 'desc')
+        .limit(20),
+      followingIds.length > 0
+        ? db('posts')
+            .whereIn('author_id', followingIds)
+            .andWhere({ type: 'story', status: 'published', is_archived: false })
+            .whereIn('visibility', ['public', 'followers'])
+            .andWhere((qb) => qb.whereNull('expires_at').orWhere('expires_at', '>', new Date()))
+            .orderBy('created_at', 'desc')
+            .limit(Math.max(limit * 2, 60))
+        : Promise.resolve([]),
+    ]);
+    return [...ownStories, ...followedStories];
   },
 
   async getViewedPostIdsByViewer(postIds: string[], viewerId: string): Promise<Set<string>> {

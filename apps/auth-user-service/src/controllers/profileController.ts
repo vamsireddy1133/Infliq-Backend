@@ -1,7 +1,10 @@
 import type { Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
-import { HttpError } from '@infliq/shared';
+import { assertUuid, HttpError, revokeAllUserAccessTokens } from '@infliq/shared';
+import { redis } from '../config';
+import { AuthModel } from '../models/auth';
 import { ProfileModel, toUserSummary, updateProfileSchema } from '../models/profile';
+import { SettingsModel } from '../models/settings';
 import { syncUserSummaryCache } from '../services/userCacheService';
 
 export const profileController = {
@@ -17,7 +20,10 @@ export const profileController = {
           phone: user.phone,
           location: user.location,
           bio: user.bio,
-          isPrivate: user.is_private,
+          dob: user.dob || null,
+          gender: user.gender || null,
+          website: user.website || null,
+          isPrivate: Boolean(user.is_private),
           accountType: user.account_type,
           emailVerified: Boolean(user.email_verified),
           phoneVerified: Boolean(user.phone_verified),
@@ -31,26 +37,58 @@ export const profileController = {
 
   async updateMe(req: Request, res: Response, next: NextFunction) {
     try {
+      const userId = req.user!.sub;
+      const current = await ProfileModel.findById(userId);
+      if (!current) throw new HttpError(404, 'User not found', 'NOT_FOUND');
+
       const patch = updateProfileSchema.parse(req.body);
       const fields: Record<string, unknown> = {};
 
       if (patch.username !== undefined) {
         const lower = patch.username.trim().toLowerCase();
-        const taken = await ProfileModel.findByUsername(lower);
-        if (taken && taken.id !== req.user!.sub) {
-          throw new HttpError(409, 'Username is already taken', 'CONFLICT');
+        if (lower !== String(current.username).toLowerCase()) {
+          const taken = await ProfileModel.findByUsername(lower);
+          if (taken && taken.id !== userId) {
+            throw new HttpError(409, 'Username is already taken', 'CONFLICT');
+          }
+          fields.username = lower;
         }
-        fields.username = lower;
       }
+
+      const nextEmail = patch.email !== undefined ? (patch.email ? patch.email.trim().toLowerCase() : null) : current.email;
+      const nextPhone = patch.phone !== undefined ? (patch.phone ? patch.phone.trim() : null) : current.phone;
+      if (!nextEmail && !nextPhone) {
+        throw new HttpError(400, 'At least one recovery email or phone number is required', 'CONTACT_REQUIRED');
+      }
+
+      if (patch.email !== undefined && nextEmail !== current.email) {
+        if (nextEmail) {
+          const conflict = await AuthModel.findConflict({ email: nextEmail, excludeUserId: userId });
+          if (conflict) throw new HttpError(409, 'Email is already registered to another account', 'CONFLICT');
+        }
+        fields.email = nextEmail;
+        fields.email_verified = false;
+      }
+
+      if (patch.phone !== undefined && nextPhone !== current.phone) {
+        if (nextPhone) {
+          const conflict = await AuthModel.findConflict({ phone: nextPhone, excludeUserId: userId });
+          if (conflict) throw new HttpError(409, 'Phone number is already registered to another account', 'CONFLICT');
+        }
+        fields.phone = nextPhone;
+        fields.phone_verified = false;
+      }
+
       if (patch.name !== undefined) fields.name = patch.name;
-      if (patch.email !== undefined) fields.email = patch.email ? patch.email.trim().toLowerCase() : null;
-      if (patch.phone !== undefined) fields.phone = patch.phone ? patch.phone.trim() : null;
       if (patch.location !== undefined) fields.location = patch.location;
       if (patch.bio !== undefined) fields.bio = patch.bio;
+      if (patch.dob !== undefined) fields.dob = patch.dob;
+      if (patch.gender !== undefined) fields.gender = patch.gender;
+      if (patch.website !== undefined) fields.website = patch.website;
       if (patch.avatar !== undefined) fields.avatar = patch.avatar;
       if (patch.isPrivate !== undefined) fields.is_private = patch.isPrivate;
 
-      const updated = await ProfileModel.updateProfile(req.user!.sub, fields);
+      const updated = Object.keys(fields).length > 0 ? await ProfileModel.updateProfile(userId, fields) : current;
       if (!updated) throw new HttpError(404, 'User not found', 'NOT_FOUND');
 
       const summary = toUserSummary(updated);
@@ -64,8 +102,13 @@ export const profileController = {
           phone: updated.phone,
           location: updated.location,
           bio: updated.bio,
-          isPrivate: updated.is_private,
+          dob: updated.dob || null,
+          gender: updated.gender || null,
+          website: updated.website || null,
+          isPrivate: Boolean(updated.is_private),
           accountType: updated.account_type,
+          emailVerified: Boolean(updated.email_verified),
+          phoneVerified: Boolean(updated.phone_verified),
         },
       });
     } catch (err) {
@@ -75,7 +118,8 @@ export const profileController = {
 
   async getPublicProfile(req: Request, res: Response, next: NextFunction) {
     try {
-      const user = await ProfileModel.findActiveById(req.params.id);
+      const userId = assertUuid(req.params.id, 'userId');
+      const user = await ProfileModel.findActiveById(userId);
       if (!user) throw new HttpError(404, 'User not found', 'NOT_FOUND');
       res.json({
         success: true,
@@ -83,10 +127,50 @@ export const profileController = {
           ...toUserSummary(user),
           bio: user.bio,
           location: user.location,
-          isPrivate: user.is_private,
+          website: user.website || null,
+          gender: user.gender || null,
+          isPrivate: Boolean(user.is_private),
           accountType: user.account_type,
         },
       });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async getByUsername(req: Request, res: Response, next: NextFunction) {
+    try {
+      const username = String(req.params.username || '').trim().toLowerCase();
+      if (!username) throw new HttpError(400, 'Username is required', 'BAD_REQUEST');
+      const user = await ProfileModel.findByUsername(username);
+      if (!user || user.account_status !== 'active') throw new HttpError(404, 'User not found', 'NOT_FOUND');
+      res.json({
+        success: true,
+        user: {
+          ...toUserSummary(user),
+          bio: user.bio,
+          location: user.location,
+          website: user.website || null,
+          gender: user.gender || null,
+          isPrivate: Boolean(user.is_private),
+          accountType: user.account_type,
+        },
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async searchPublicUsers(req: Request, res: Response, next: NextFunction) {
+    try {
+      const q = String(req.query.q || '').trim();
+      const limit = Math.min(Number(req.query.limit || 20), 50);
+      if (!q) {
+        res.json({ success: true, users: [] });
+        return;
+      }
+      const rows = await ProfileModel.searchUsers(q, limit);
+      res.json({ success: true, users: rows.map(toUserSummary) });
     } catch (err) {
       next(err);
     }
@@ -117,13 +201,52 @@ export const profileController = {
     }
   },
 
+  async getPreferencesInternal(req: Request, res: Response, next: NextFunction) {
+    try {
+      const userId = assertUuid(req.params.id, 'userId');
+      const row = await SettingsModel.getOrCreatePreferences(userId);
+      res.json({
+        success: true,
+        notifications: {
+          pauseAll: Boolean(row.pause_all_notifications),
+          pushLikesComments: Boolean(row.push_likes_comments),
+          pushMessagesCalls: Boolean(row.push_messages_calls),
+          pushFollowersRequests: Boolean(row.push_followers_requests),
+          pushLiveVideo: Boolean(row.push_live_video),
+          pushRecommendations: Boolean(row.push_recommendations),
+          emailNotifications: Boolean(row.email_notifications),
+        },
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async updatePrivacyInternal(req: Request, res: Response, next: NextFunction) {
+    try {
+      const userId = assertUuid(req.params.id, 'userId');
+      const { isPrivate } = z.object({ isPrivate: z.boolean() }).parse(req.body);
+      const updated = await ProfileModel.updateProfile(userId, { is_private: isPrivate });
+      if (!updated) throw new HttpError(404, 'User not found', 'NOT_FOUND');
+      await syncUserSummaryCache(toUserSummary(updated));
+      res.json({ success: true, isPrivate: Boolean(updated.is_private) });
+    } catch (err) {
+      next(err);
+    }
+  },
+
   async updateStatusInternal(req: Request, res: Response, next: NextFunction) {
     try {
+      const userId = assertUuid(req.params.id, 'userId');
       const { status } = z.object({ status: z.enum(['active', 'suspended', 'banned']) }).parse(req.body);
-      const updated = await ProfileModel.updateProfile(req.params.id, { account_status: status });
+      const updated = await ProfileModel.updateProfile(userId, { account_status: status });
       if (!updated) throw new HttpError(404, 'User not found', 'NOT_FOUND');
       const summary = toUserSummary(updated);
       await syncUserSummaryCache(summary);
+      if (status === 'banned' || status === 'suspended') {
+        await AuthModel.revokeAllUserSessions(userId);
+        await revokeAllUserAccessTokens(redis, userId);
+      }
       res.json({ success: true, user: summary });
     } catch (err) {
       next(err);
@@ -132,8 +255,9 @@ export const profileController = {
 
   async updateVerificationInternal(req: Request, res: Response, next: NextFunction) {
     try {
+      const userId = assertUuid(req.params.id, 'userId');
       const { isVerified } = z.object({ isVerified: z.boolean() }).parse(req.body);
-      const updated = await ProfileModel.updateProfile(req.params.id, { is_verified: isVerified });
+      const updated = await ProfileModel.updateProfile(userId, { is_verified: isVerified });
       if (!updated) throw new HttpError(404, 'User not found', 'NOT_FOUND');
       const summary = toUserSummary(updated);
       await syncUserSummaryCache(summary);
@@ -145,7 +269,6 @@ export const profileController = {
 
   async listVerificationRequestsInternal(req: Request, res: Response, next: NextFunction) {
     try {
-      const { SettingsModel } = await import('../models/settings');
       const status = String(req.query.status || 'pending');
       const requests = await SettingsModel.listVerificationRequests(status);
       res.json({ success: true, requests });
@@ -156,11 +279,11 @@ export const profileController = {
 
   async reviewVerificationRequestInternal(req: Request, res: Response, next: NextFunction) {
     try {
-      const { SettingsModel } = await import('../models/settings');
+      const reqId = assertUuid(req.params.id, 'requestId');
       const { status, reviewNote } = z
         .object({ status: z.enum(['approved', 'rejected']), reviewNote: z.string().max(500).optional() })
         .parse(req.body);
-      const updatedReq = await SettingsModel.reviewVerificationRequest(req.params.id, status, reviewNote || '');
+      const updatedReq = await SettingsModel.reviewVerificationRequest(reqId, status, reviewNote || '');
       if (!updatedReq) throw new HttpError(404, 'Verification request not found', 'NOT_FOUND');
 
       if (status === 'approved') {

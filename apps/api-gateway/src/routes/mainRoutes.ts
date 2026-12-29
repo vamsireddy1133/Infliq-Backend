@@ -57,10 +57,63 @@ mainRoutes.use('/api/auth/register', authRateLimiter);
 mainRoutes.use('/api/auth/otp', authRateLimiter);
 mainRoutes.use('/api/auth/forgot-password', authRateLimiter);
 mainRoutes.use('/api/auth/reset-password', authRateLimiter);
+mainRoutes.use('/api/auth/change-password', authRateLimiter);
+mainRoutes.use('/api/auth/firebase/verify-phone', authRateLimiter);
+mainRoutes.use('/api/admin/login', authRateLimiter);
+mainRoutes.use('/api/admin/bootstrap', authRateLimiter);
 
 mainRoutes.use('/api/social/follow', writeRateLimiter);
-mainRoutes.use('/api/engagement', writeRateLimiter);
-mainRoutes.use('/api/posts', writeRateLimiter);
+// Exclude read-only batch metrics endpoint from writeRateLimiter
+mainRoutes.use('/api/engagement', (req, res, next) => {
+  if (req.path === '/posts/metrics') return next();
+  return writeRateLimiter(req, res, next);
+});
+mainRoutes.use('/api/posts', (req, res, next) => {
+  if (req.method === 'GET') return next();
+  return writeRateLimiter(req, res, next);
+});
+
+// Unified Global Search API (users, posts, communities)
+mainRoutes.get('/api/search', async (req, res) => {
+  const q = String(req.query.q || '').trim();
+  const type = String(req.query.type || 'all').toLowerCase();
+  const limit = Math.min(Number(req.query.limit || 20), 50);
+
+  if (!q) {
+    res.json({ success: true, query: '', users: [], posts: [], communities: [] });
+    return;
+  }
+
+  const headers: Record<string, string> = {};
+  if (req.headers.authorization) headers.Authorization = req.headers.authorization;
+  const qs = `q=${encodeURIComponent(q)}&limit=${limit}`;
+
+  const [usersRes, postsRes, communitiesRes] = await Promise.all([
+    type === 'all' || type === 'users'
+      ? fetch(`${serviceTargets.auth}/api/users/search?${qs}`, { headers, signal: AbortSignal.timeout(4000) })
+          .then((r) => (r.ok ? r.json() : { users: [] }))
+          .catch(() => ({ users: [] }))
+      : Promise.resolve({ users: [] }),
+    type === 'all' || type === 'posts'
+      ? fetch(`${serviceTargets.posts}/api/posts/search?${qs}`, { headers, signal: AbortSignal.timeout(4000) })
+          .then((r) => (r.ok ? r.json() : { posts: [] }))
+          .catch(() => ({ posts: [] }))
+      : Promise.resolve({ posts: [] }),
+    type === 'all' || type === 'communities'
+      ? fetch(`${serviceTargets.social}/api/social/communities?${qs}`, { headers, signal: AbortSignal.timeout(4000) })
+          .then((r) => (r.ok ? r.json() : { communities: [] }))
+          .catch(() => ({ communities: [] }))
+      : Promise.resolve({ communities: [] }),
+  ]);
+
+  res.json({
+    success: true,
+    query: q,
+    users: (usersRes as { users?: unknown[] }).users || [],
+    posts: (postsRes as { posts?: unknown[] }).posts || [],
+    communities: (communitiesRes as { communities?: unknown[] }).communities || [],
+  });
+});
 
 // Phase 1 active routes
 mountProxy('/api/auth', serviceTargets.auth);
@@ -77,7 +130,6 @@ mountProxy('/api/notifications', serviceTargets.notifications);
 // Phase 2 & 3 route placeholders
 for (const [prefix, phase] of [
   ['/api/chat', 'Phase 2 (chat-notification-service)'],
-  ['/api/search', 'Phase 2 (search-service)'],
   ['/api/calls', 'Phase 3 (video-calling-service)'],
   ['/api/live', 'Phase 3 (live-streaming-service)'],
 ] as const) {

@@ -27,8 +27,9 @@ export async function processMediaJob(data: MediaJobPayload) {
       thumbnailUrl = `${CDN_BASE_URL}/${thumbnailKey}`;
       hlsUrl = `${CDN_BASE_URL}/${hlsKey}`;
     } else {
-      thumbnailUrl = `${CDN_BASE_URL}/processed/${data.mediaId}/thumb.jpg`;
-      hlsUrl = `${CDN_BASE_URL}/processed/${data.mediaId}/master.m3u8`;
+      // Never fabricate non-existent HLS/thumbnail URLs — fall back to raw cdnUrl
+      thumbnailUrl = cdnUrl;
+      hlsUrl = undefined;
     }
   }
 

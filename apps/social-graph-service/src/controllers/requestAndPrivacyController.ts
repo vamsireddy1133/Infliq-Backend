@@ -1,8 +1,10 @@
 import type { Request, Response, NextFunction } from 'express';
-import { getUserSummaries, HttpError } from '@infliq/shared';
-import { redis } from '../config';
+import { assertUuid, getInternalServiceToken, getUserSummaries, HttpError, KAFKA_TOPICS } from '@infliq/shared';
+import { db, kafkaProducer, logger, redis } from '../config';
 import { ModerationModel } from '../models/moderation';
 import { RequestAndPrivacyModel, updateSocialPrivacySchema } from '../models/requestAndPrivacy';
+
+const AUTH_SERVICE_URL = (process.env.AUTH_SERVICE_URL || 'http://localhost:3001').replace(/\/$/, '');
 
 function formatPrivacy(row: Record<string, unknown>) {
   return {
@@ -19,14 +21,37 @@ export const requestAndPrivacyController = {
   async sendRequest(req: Request, res: Response, next: NextFunction) {
     try {
       const requesterId = req.user!.sub;
-      const recipientId = req.params.targetUserId;
+      const recipientId = assertUuid(req.params.targetUserId, 'targetUserId');
       if (requesterId === recipientId) throw new HttpError(400, 'Cannot request yourself', 'BAD_REQUEST');
 
       const blocked = await ModerationModel.isBlockedBetween(requesterId, recipientId);
       if (blocked) throw new HttpError(403, 'Cannot send request to blocked account', 'BLOCKED');
 
-      const request = await RequestAndPrivacyModel.createRequest(requesterId, recipientId);
+      const existing = await RequestAndPrivacyModel.findPendingBetween(requesterId, recipientId);
+      const request = existing || (await RequestAndPrivacyModel.createRequest(requesterId, recipientId));
+      if (!existing) {
+        kafkaProducer
+          .publishEvent(KAFKA_TOPICS.ENGAGEMENT_EVENTS, recipientId, 'follow.requested', {
+            actorId: requesterId,
+            recipientId,
+          })
+          .catch((err) => logger.warn('Failed to publish follow.requested', { error: err instanceof Error ? err.message : String(err) }));
+      }
       res.status(201).json({ success: true, request });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async cancelRequest(req: Request, res: Response, next: NextFunction) {
+    try {
+      const requesterId = req.user!.sub;
+      const recipientId = assertUuid(req.params.targetUserId, 'targetUserId');
+      const deleted = await db('follow_requests')
+        .where({ requester_id: requesterId, recipient_id: recipientId, status: 'pending' })
+        .del();
+      if (!deleted) throw new HttpError(404, 'Pending follow request not found', 'NOT_FOUND');
+      res.json({ success: true, cancelled: true });
     } catch (err) {
       next(err);
     }
@@ -64,11 +89,21 @@ export const requestAndPrivacyController = {
 
   async acceptRequest(req: Request, res: Response, next: NextFunction) {
     try {
-      const record = await RequestAndPrivacyModel.findRequestById(req.params.requestId);
+      const requestId = assertUuid(req.params.requestId, 'requestId');
+      const record = await RequestAndPrivacyModel.findRequestById(requestId);
       if (!record || record.recipient_id !== req.user!.sub) {
         throw new HttpError(404, 'Follow request not found', 'NOT_FOUND');
       }
+      if (record.status !== 'pending') {
+        throw new HttpError(409, `Follow request is already ${record.status}`, 'CONFLICT');
+      }
       await RequestAndPrivacyModel.acceptRequest(record.id, record.requester_id, record.recipient_id);
+      kafkaProducer
+        .publishEvent(KAFKA_TOPICS.ENGAGEMENT_EVENTS, String(record.requester_id), 'follow.accepted', {
+          actorId: String(record.recipient_id),
+          recipientId: String(record.requester_id),
+        })
+        .catch((err) => logger.warn('Failed to publish follow.accepted', { error: err instanceof Error ? err.message : String(err) }));
       res.json({ success: true, status: 'accepted' });
     } catch (err) {
       next(err);
@@ -77,9 +112,13 @@ export const requestAndPrivacyController = {
 
   async rejectRequest(req: Request, res: Response, next: NextFunction) {
     try {
-      const record = await RequestAndPrivacyModel.findRequestById(req.params.requestId);
+      const requestId = assertUuid(req.params.requestId, 'requestId');
+      const record = await RequestAndPrivacyModel.findRequestById(requestId);
       if (!record || record.recipient_id !== req.user!.sub) {
         throw new HttpError(404, 'Follow request not found', 'NOT_FOUND');
+      }
+      if (record.status !== 'pending') {
+        throw new HttpError(409, `Follow request is already ${record.status}`, 'CONFLICT');
       }
       await RequestAndPrivacyModel.rejectRequest(record.id);
       res.json({ success: true, status: 'rejected' });
@@ -109,6 +148,20 @@ export const requestAndPrivacyController = {
       if (p.whoCanTag !== undefined) fields.who_can_tag = p.whoCanTag;
 
       const updated = await RequestAndPrivacyModel.updatePrivacy(req.user!.sub, fields);
+
+      // Sync privateAccount to auth-user-service so users.is_private and user:summary stay consistent
+      if (p.privateAccount !== undefined) {
+        fetch(`${AUTH_SERVICE_URL}/internal/users/${req.user!.sub}/privacy`, {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-internal-token': getInternalServiceToken(),
+          },
+          body: JSON.stringify({ isPrivate: p.privateAccount }),
+          signal: AbortSignal.timeout(3000),
+        }).catch((err) => logger.warn('Failed to sync privacy to auth-user-service', { error: err instanceof Error ? err.message : String(err) }));
+      }
+
       res.json({ success: true, privacy: formatPrivacy(updated) });
     } catch (err) {
       next(err);

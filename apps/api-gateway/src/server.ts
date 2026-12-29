@@ -1,10 +1,11 @@
 import express from 'express';
-import { createHealthRouter } from '@infliq/shared';
+import { createHealthRouter, disableApiCaching } from '@infliq/shared';
 import { logger, PORT, redis, serviceTargets } from './config';
 import { corsMiddleware, rateLimitMiddleware, securityMiddleware } from './middlewares';
 import mainRoutes from './routes/mainRoutes';
 
 const app = express();
+disableApiCaching(app);
 app.set('trust proxy', 1);
 app.use(securityMiddleware);
 app.use(corsMiddleware);

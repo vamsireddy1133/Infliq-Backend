@@ -1,11 +1,12 @@
 import express from 'express';
 import helmet from 'helmet';
-import { createHealthRouter } from '@infliq/shared';
+import { createHealthRouter, disableApiCaching } from '@infliq/shared';
 import { db, logger, PORT } from './config';
 import { errorHandler, rawBodyJsonParser } from './middlewares';
 import mainRoutes from './routes/mainRoutes';
 
 const app = express();
+disableApiCaching(app);
 app.use(helmet());
 app.use(rawBodyJsonParser);
 app.use(express.urlencoded({ extended: true })); // Easebuzz webhooks/callbacks post form-urlencoded

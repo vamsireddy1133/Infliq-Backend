@@ -1,12 +1,13 @@
 import express from 'express';
 import helmet from 'helmet';
-import { createHealthRouter, type KafkaConsumerHandle } from '@infliq/shared';
+import { createHealthRouter, disableApiCaching, type KafkaConsumerHandle } from '@infliq/shared';
 import { logger, PORT, redis } from './config';
 import { errorHandler } from './middlewares';
 import mainRoutes from './routes/mainRoutes';
 import { startFeedEventConsumer } from './services/fanoutService';
 
 const app = express();
+disableApiCaching(app);
 app.use(helmet());
 app.use(express.json({ limit: '512kb' }));
 

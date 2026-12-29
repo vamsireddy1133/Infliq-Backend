@@ -20,14 +20,14 @@ router.post('/posts/:postId/share', authenticate, mainController.interaction.sha
 
 // Comments & Replies ("Comments", Vision "Sort by")
 router.post('/posts/:postId/comments', authenticate, mainController.interaction.addComment);
-router.get('/posts/:postId/comments', mainController.interaction.listComments);
+router.get('/posts/:postId/comments', optionalAuth(), mainController.interaction.listComments);
 router.delete('/comments/:commentId', authenticate, mainController.interaction.deleteComment);
 router.post('/comments/:commentId/like', authenticate, mainController.interaction.likeComment);
 router.delete('/comments/:commentId/like', authenticate, mainController.interaction.unlikeComment);
 
 // Dedicated Story Comments / Replies
 router.post('/stories/:storyId/comments', authenticate, mainController.interaction.addStoryComment);
-router.get('/stories/:storyId/comments', mainController.interaction.listStoryComments);
+router.get('/stories/:storyId/comments', optionalAuth(), mainController.interaction.listStoryComments);
 router.delete('/stories/:storyId/comments/:commentId', authenticate, mainController.interaction.deleteStoryComment);
 
 // Batch metrics & Tools -> "Your activity"

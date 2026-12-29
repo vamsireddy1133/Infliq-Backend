@@ -108,6 +108,9 @@ export const notificationController = {
 
   async testPush(req: Request, res: Response, next: NextFunction) {
     try {
+      if (process.env.NODE_ENV === 'production' && req.user!.role === 'user') {
+        throw new HttpError(403, 'Test push endpoint is restricted in production', 'FORBIDDEN');
+      }
       const result = await dispatchNotification({
         userId: req.user!.sub,
         actorId: req.user!.sub,

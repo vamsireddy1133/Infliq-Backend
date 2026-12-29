@@ -1,16 +1,37 @@
 import { z } from 'zod';
 import type { UserSummary } from '@infliq/shared';
 import { db } from '../config';
+import { usernameValidator } from './auth';
+
+const safeAvatarUrl = z
+  .string()
+  .url()
+  .refine(
+    (u) => {
+      try {
+        const parsed = new URL(u);
+        if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
+        if (parsed.pathname.toLowerCase().endsWith('.svg')) return false;
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    { message: 'Avatar must be a valid non-SVG HTTP(S) image URL' }
+  );
 
 // Matches Personal Information screen (Mobile 4:25097 & Web 3:51382)
 export const updateProfileSchema = z.object({
   name: z.string().min(1).max(120).optional(),
-  username: z.string().min(3).max(40).regex(/^[a-zA-Z0-9._]+$/).optional(),
+  username: usernameValidator.optional(),
   email: z.string().email().nullable().optional(),
   phone: z.string().min(6).max(32).nullable().optional(),
   location: z.string().max(120).optional(),
   bio: z.string().max(500).optional(),
-  avatar: z.string().url().nullable().optional(),
+  dob: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'DOB must be YYYY-MM-DD').nullable().optional(),
+  gender: z.enum(['male', 'female', 'non_binary', 'prefer_not_to_say', 'other']).nullable().optional(),
+  website: z.string().url().max(255).nullable().optional(),
+  avatar: safeAvatarUrl.nullable().optional(),
   isPrivate: z.boolean().optional(),
 });
 
@@ -21,6 +42,7 @@ export function toUserSummary(row: Record<string, unknown>): UserSummary {
     name: String(row.name || ''),
     avatar: row.avatar ? String(row.avatar) : null,
     isVerified: Boolean(row.is_verified),
+    isPrivate: Boolean(row.is_private),
     accountStatus: String(row.account_status || 'active'),
   };
 }
@@ -36,6 +58,18 @@ export const ProfileModel = {
 
   findByUsername(username: string) {
     return db('users').whereRaw('LOWER(username) = LOWER(?)', [username]).first();
+  },
+
+  searchUsers(q: string, limit = 20) {
+    const pattern = `%${q.trim()}%`;
+    return db('users')
+      .where({ account_status: 'active' })
+      .andWhere((qb) => {
+        qb.whereRaw('LOWER(username) LIKE LOWER(?)', [pattern]).orWhereRaw('LOWER(name) LIKE LOWER(?)', [pattern]);
+      })
+      .orderBy('is_verified', 'desc')
+      .orderBy('created_at', 'desc')
+      .limit(limit);
   },
 
   findManyByIds(userIds: string[]) {
