@@ -99,21 +99,27 @@ export const authController = {
       }
 
       const username = parsed.data.toLowerCase();
-      const base = username.slice(0, 32);
-      const rand2 = Math.floor(10 + Math.random() * 89);
+      const base = username.slice(0, 28);
+      const rand2a = Math.floor(10 + Math.random() * 89);
+      const rand2b = Math.floor(10 + Math.random() * 89);
       const rand3 = Math.floor(100 + Math.random() * 899);
+      const year = new Date().getFullYear().toString().slice(-2);
       const candidates = [
         username,
-        `${base}_${rand2}`,
-        `${base}.${rand2}`,
+        `${base}_${rand2a}`,
+        `${base}.${rand2b}`,
         `${base}${rand3}`,
         `${base}_official`,
         `the_${base}`.slice(0, 40),
+        `its_${base}`.slice(0, 40),
+        `${base}_${year}`,
+        `real_${base}`.slice(0, 40),
+        `${base}.hq`.slice(0, 40),
       ];
 
       const taken = await AuthModel.findExistingUsernames(candidates);
       const available = !taken.has(username);
-      const suggestions = available ? [] : candidates.slice(1).filter((c) => !taken.has(c)).slice(0, 3);
+      const suggestions = Array.from(new Set(candidates.slice(1).filter((c) => !taken.has(c)))).slice(0, 5);
 
       res.json({
         success: true,
