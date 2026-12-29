@@ -3,6 +3,7 @@ import { createHealthRouter, disableApiCaching } from '@infliq/shared';
 import { logger, PORT, redis, serviceTargets } from './config';
 import { corsMiddleware, rateLimitMiddleware, securityMiddleware } from './middlewares';
 import mainRoutes from './routes/mainRoutes';
+import { startTypesenseSyncLoop } from './services/typesenseService';
 
 const app = express();
 disableApiCaching(app);
@@ -18,6 +19,7 @@ app.use(
   }) as unknown as express.RequestHandler
 );
 app.use(mainRoutes);
+startTypesenseSyncLoop();
 
 app.use((_req, res) => {
   res.status(404).json({ success: false, code: 'NOT_FOUND', error: 'Route not found' });

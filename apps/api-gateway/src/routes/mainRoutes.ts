@@ -4,6 +4,7 @@ import swaggerUi from 'swagger-ui-express';
 import { logger, redis, serviceTargets } from '../config';
 import { authRateLimiter, writeRateLimiter } from '../middlewares';
 import { openApiSpec } from '../openapi';
+import { searchWithTypesense } from '../services/typesenseService';
 import { INFLIQ_LOGO_SVG, INFLIQ_SWAGGER_CSS, INFLIQ_SWAGGER_JS } from '../swaggerTheme';
 
 const mainRoutes = Router();
@@ -115,17 +116,30 @@ mainRoutes.use('/api/posts', (req, res, next) => {
   return writeRateLimiter(req, res, next);
 });
 
-// Unified Global Search API (users, posts, communities)
+// Unified Global Search API (Typesense typo-tolerant engine with Postgres fallback)
 mainRoutes.get('/api/search', async (req, res) => {
   const q = String(req.query.q || '').trim();
   const type = String(req.query.type || 'all').toLowerCase();
   const limit = Math.min(Number(req.query.limit || 20), 50);
 
   if (!q) {
-    res.json({ success: true, query: '', users: [], posts: [], communities: [] });
+    res.json({ success: true, engine: 'typesense', query: '', users: [], posts: [], communities: [] });
     return;
   }
 
+  // 1. Primary: Typesense (sub-10ms fuzzy typo-tolerant + weighted prefix search)
+  const tsResult = await searchWithTypesense(q, type, limit);
+  if (tsResult) {
+    res.json({
+      success: true,
+      engine: 'typesense',
+      query: q,
+      ...tsResult,
+    });
+    return;
+  }
+
+  // 2. Automatic fallback: live Postgres fan-out if Typesense is restarting
   const headers: Record<string, string> = {};
   if (req.headers.authorization) headers.Authorization = req.headers.authorization;
   const qs = `q=${encodeURIComponent(q)}&limit=${limit}`;
@@ -150,6 +164,7 @@ mainRoutes.get('/api/search', async (req, res) => {
 
   res.json({
     success: true,
+    engine: 'postgres_fallback',
     query: q,
     users: (usersRes as { users?: unknown[] }).users || [],
     posts: (postsRes as { posts?: unknown[] }).posts || [],

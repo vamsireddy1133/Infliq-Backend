@@ -82,6 +82,8 @@ services:
       ADMIN_SERVICE_URL: http://admin-service:3006
       PAYMENT_SERVICE_URL: http://payment-service:3007
       NOTIFICATIONS_SERVICE_URL: http://chat-notification-service:3008
+      TYPESENSE_URL: http://typesense:8108
+      TYPESENSE_API_KEY: ${TYPESENSE_API_KEY:-infliq-typesense-prod-key-2026}
     depends_on:
       redis:
         condition: service_healthy
@@ -346,8 +348,17 @@ services:
       kafka:
         condition: service_healthy
 
+  typesense:
+    image: typesense/typesense:27.1
+    container_name: infliq-typesense
+    restart: unless-stopped
+    command: "--data-dir /data --api-key=${TYPESENSE_API_KEY:-infliq-typesense-prod-key-2026} --enable-cors"
+    volumes:
+      - typesense_data:/data
+
 volumes:
   caddy_data:
   caddy_config:
   redis_data:
   kafka_data:
+  typesense_data:
