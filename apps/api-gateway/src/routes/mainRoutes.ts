@@ -65,7 +65,7 @@ mainRoutes.use(
     customSiteTitle: 'INFLIQ API Docs',
     customfavIcon: '/docs/infliq-logo.svg',
     customCss: INFLIQ_SWAGGER_CSS,
-    customJs: '/docs/infliq-search.js?v=6',
+    customJs: '/docs/infliq-search.js?v=7',
     swaggerOptions: {
       docExpansion: 'none',
       persistAuthorization: true,

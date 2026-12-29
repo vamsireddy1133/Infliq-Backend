@@ -348,6 +348,12 @@ export const INFLIQ_SWAGGER_CSS = `
   }
 
   /* NEW tag & Read Web / Read App implementation tracker pills */
+  .infliq-new-filter-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+  }
   .infliq-new-filter-btn {
     height: 36px;
     padding: 0 12px;
@@ -456,7 +462,7 @@ export const INFLIQ_SWAGGER_JS = `
   var opSpecMap = {};
   var newOpKeys = {};
   var apiStatuses = {};
-  var showOnlyNew = false;
+  var newFilterMode = null; // null | 'web' | 'app'
   var totalApis = 0;
   var domObserver = null;
   var decorateTimer = null;
@@ -603,13 +609,17 @@ export const INFLIQ_SWAGGER_JS = `
   }
 
   function refreshNewCountBadges() {
-    var totalPending = 0;
+    var pendingWeb = 0;
+    var pendingApp = 0;
     Object.keys(newOpKeys).forEach(function (k) {
       var st = apiStatuses[k] || {};
-      if (!(st.web && st.app)) totalPending++;
+      if (!st.web) pendingWeb++;
+      if (!st.app) pendingApp++;
     });
-    var topBtn = document.getElementById('infliq-new-filter');
-    if (topBtn) topBtn.textContent = 'New APIs (' + totalPending + ')';
+    var webBtn = document.getElementById('infliq-new-web-filter');
+    var appBtn = document.getElementById('infliq-new-app-filter');
+    if (webBtn) webBtn.textContent = 'Web New (' + pendingWeb + ')';
+    if (appBtn) appBtn.textContent = 'App New (' + pendingApp + ')';
 
     document.querySelectorAll('.opblock-tag-section').forEach(function (sec) {
       var tagBtn = sec.querySelector('.opblock-tag');
@@ -896,7 +906,10 @@ export const INFLIQ_SWAGGER_JS = `
           '<input id="infliq-api-search" type="search" placeholder="Search all APIs (e.g. login, story, viewers, upload, notifications)..." autocomplete="off" />' +
           '<span id="infliq-search-count">Loading...</span>' +
         '</div>' +
-        '<button id="infliq-new-filter" type="button" class="infliq-new-filter-btn">New APIs (0)</button>' +
+        '<div class="infliq-new-filter-group">' +
+          '<button id="infliq-new-web-filter" type="button" class="infliq-new-filter-btn">Web New (0)</button>' +
+          '<button id="infliq-new-app-filter" type="button" class="infliq-new-filter-btn">App New (0)</button>' +
+        '</div>' +
       '</div>';
 
     var noResults = document.createElement('div');
@@ -909,7 +922,8 @@ export const INFLIQ_SWAGGER_JS = `
     var input = document.getElementById('infliq-api-search');
     var countBadge = document.getElementById('infliq-search-count');
     var termEl = document.getElementById('infliq-search-term');
-    var newFilterBtn = document.getElementById('infliq-new-filter');
+    var webFilterBtn = document.getElementById('infliq-new-web-filter');
+    var appFilterBtn = document.getElementById('infliq-new-app-filter');
 
     Promise.all([
       fetch('/docs/openapi.json').then(function (r) { return r.json(); }),
@@ -957,51 +971,57 @@ export const INFLIQ_SWAGGER_JS = `
         countBadge.textContent = 'Ready';
       });
 
-    if (newFilterBtn) {
-      newFilterBtn.addEventListener('click', function () {
-        showOnlyNew = !showOnlyNew;
-        newFilterBtn.classList.toggle('active', showOnlyNew);
-        var sections = Array.from(document.querySelectorAll('.opblock-tag-section'));
-        if (!showOnlyNew) {
-          sections.forEach(function (sec) {
-            sec.style.display = '';
-            sec.querySelectorAll('.opblock').forEach(function (op) { op.style.display = ''; });
-          });
-          return;
-        }
-        var tagsWithNew = {};
-        if (cachedSpec && cachedSpec.paths) {
-          Object.keys(cachedSpec.paths).forEach(function (p) {
-            var methods = cachedSpec.paths[p] || {};
-            Object.keys(methods).forEach(function (m) {
-              var op = methods[m] || {};
-              if (op['x-new']) {
-                (op.tags || ['System']).forEach(function (t) { tagsWithNew[String(t).trim().toLowerCase()] = true; });
-              }
-            });
-          });
-        }
+    function applyNewFilter(mode) {
+      newFilterMode = newFilterMode === mode ? null : mode;
+      if (webFilterBtn) webFilterBtn.classList.toggle('active', newFilterMode === 'web');
+      if (appFilterBtn) appFilterBtn.classList.toggle('active', newFilterMode === 'app');
+      var sections = Array.from(document.querySelectorAll('.opblock-tag-section'));
+      if (!newFilterMode) {
         sections.forEach(function (sec) {
-          var tagBtn = sec.querySelector('.opblock-tag');
-          var tagName = tagBtn ? (tagBtn.getAttribute('data-tag') || '').trim().toLowerCase() : '';
-          if (tagsWithNew[tagName]) {
-            sec.style.display = '';
-            if (!sec.classList.contains('is-open') && tagBtn) tagBtn.click();
-            setTimeout(function () {
-              decorateModuleCards();
-              sec.querySelectorAll('.opblock').forEach(function (op) {
-                var mEl = op.querySelector('.opblock-summary-method');
-                var pEl = op.querySelector('.opblock-summary-path');
-                var k = (mEl ? mEl.textContent.trim().toUpperCase() : '') + ' ' + (pEl ? (pEl.getAttribute('data-path') || pEl.textContent).trim() : '');
-                op.style.display = newOpKeys[k] ? '' : 'none';
-              });
-            }, 60);
-          } else {
-            sec.style.display = 'none';
-          }
+          sec.style.display = '';
+          sec.querySelectorAll('.opblock').forEach(function (op) { op.style.display = ''; });
         });
+        return;
+      }
+      var targetField = newFilterMode;
+      var tagsWithPending = {};
+      if (cachedSpec && cachedSpec.paths) {
+        Object.keys(cachedSpec.paths).forEach(function (p) {
+          var methods = cachedSpec.paths[p] || {};
+          Object.keys(methods).forEach(function (m) {
+            var op = methods[m] || {};
+            var k = m.toUpperCase() + ' ' + p;
+            var st = apiStatuses[k] || {};
+            if (op['x-new'] && !st[targetField]) {
+              (op.tags || ['System']).forEach(function (t) { tagsWithPending[String(t).trim().toLowerCase()] = true; });
+            }
+          });
+        });
+      }
+      sections.forEach(function (sec) {
+        var tagBtn = sec.querySelector('.opblock-tag');
+        var tagName = tagBtn ? (tagBtn.getAttribute('data-tag') || '').trim().toLowerCase() : '';
+        if (tagsWithPending[tagName]) {
+          sec.style.display = '';
+          if (!sec.classList.contains('is-open') && tagBtn) tagBtn.click();
+          setTimeout(function () {
+            decorateModuleCards();
+            sec.querySelectorAll('.opblock').forEach(function (op) {
+              var mEl = op.querySelector('.opblock-summary-method');
+              var pEl = op.querySelector('.opblock-summary-path');
+              var k = (mEl ? mEl.textContent.trim().toUpperCase() : '') + ' ' + (pEl ? (pEl.getAttribute('data-path') || pEl.textContent).trim() : '');
+              var st = apiStatuses[k] || {};
+              op.style.display = newOpKeys[k] && !st[targetField] ? '' : 'none';
+            });
+          }, 60);
+        } else {
+          sec.style.display = 'none';
+        }
       });
     }
+
+    if (webFilterBtn) webFilterBtn.addEventListener('click', function () { applyNewFilter('web'); });
+    if (appFilterBtn) appFilterBtn.addEventListener('click', function () { applyNewFilter('app'); });
 
     // Lightweight event-driven decoration (zero MutationObserver loop risk)
     root.addEventListener('click', function () {
