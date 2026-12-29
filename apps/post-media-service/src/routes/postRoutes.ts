@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { optionalAuth } from '@infliq/shared';
+import { extendedFeaturesController } from '../controllers/extendedFeaturesController';
 import { mainController } from '../controllers/mainController';
 import { authenticate, internalOnly } from '../middlewares';
 
@@ -9,6 +10,22 @@ publicPostRoutes.get('/', optionalAuth(), mainController.post.list);
 publicPostRoutes.get('/search', optionalAuth(), mainController.post.search);
 publicPostRoutes.get('/stories', optionalAuth(), mainController.post.listStories);
 publicPostRoutes.get('/stories/archive', authenticate, mainController.post.listStoryArchive);
+
+// Story Highlights (#8)
+publicPostRoutes.post('/highlights', authenticate, extendedFeaturesController.createHighlight);
+publicPostRoutes.get('/highlights/user/:userId', optionalAuth(), extendedFeaturesController.listUserHighlights);
+publicPostRoutes.patch('/highlights/:id', authenticate, extendedFeaturesController.updateHighlight);
+publicPostRoutes.delete('/highlights/:id', authenticate, extendedFeaturesController.deleteHighlight);
+
+// Post Drafts (#12) & Scheduled Posts (#15)
+publicPostRoutes.get('/drafts', authenticate, extendedFeaturesController.listDrafts);
+publicPostRoutes.post('/drafts', authenticate, extendedFeaturesController.createDraft);
+publicPostRoutes.patch('/drafts/:id', authenticate, extendedFeaturesController.updateDraft);
+publicPostRoutes.delete('/drafts/:id', authenticate, extendedFeaturesController.deleteDraft);
+publicPostRoutes.get('/scheduled', authenticate, extendedFeaturesController.listScheduled);
+publicPostRoutes.post('/scheduled', authenticate, extendedFeaturesController.createScheduled);
+publicPostRoutes.delete('/scheduled/:id', authenticate, extendedFeaturesController.deleteScheduled);
+
 publicPostRoutes.get('/shorts', optionalAuth(), mainController.post.listShorts);
 publicPostRoutes.get('/vision', optionalAuth(), mainController.post.listVision);
 publicPostRoutes.get('/ghost-notes', optionalAuth(), mainController.post.listGhostNotes);

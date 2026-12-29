@@ -36,7 +36,9 @@ function formatPreferences(row: Record<string, unknown>) {
       autoplayVideos: Boolean(row.autoplay_videos),
       showCaptions: Boolean(row.show_captions),
       imageDescriptions: Boolean(row.image_descriptions),
+      textSize: String(row.text_size || 'medium'),
     },
+    dataSaver: Boolean(row.data_saver),
   };
 }
 
@@ -89,6 +91,7 @@ export const settingsController = {
       if (a.autoplayVideos !== undefined) fields.autoplay_videos = a.autoplayVideos;
       if (a.showCaptions !== undefined) fields.show_captions = a.showCaptions;
       if (a.imageDescriptions !== undefined) fields.image_descriptions = a.imageDescriptions;
+      if (a.textSize !== undefined) fields.text_size = a.textSize;
 
       const updated = await SettingsModel.updatePreferences(req.user!.sub, fields);
       res.json({ success: true, accessibility: formatPreferences(updated).accessibility });

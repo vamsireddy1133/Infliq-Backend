@@ -222,6 +222,10 @@ export async function fetchCachedChannelPosts(params: {
   feedChannel?: string;
   category?: string;
   hashtag?: string;
+  city?: string;
+  lat?: number;
+  lng?: number;
+  radius?: number;
   limit: number;
   offset: number;
   bypassCache?: boolean;
@@ -242,6 +246,10 @@ export async function fetchCachedChannelPosts(params: {
   if (params.feedChannel) qs.set('feedChannel', params.feedChannel);
   if (params.category) qs.set('category', params.category);
   if (params.hashtag) qs.set('hashtag', params.hashtag);
+  if (params.city) qs.set('city', params.city);
+  if (typeof params.lat === 'number' && !Number.isNaN(params.lat)) qs.set('lat', String(params.lat));
+  if (typeof params.lng === 'number' && !Number.isNaN(params.lng)) qs.set('lng', String(params.lng));
+  if (typeof params.radius === 'number' && !Number.isNaN(params.radius)) qs.set('radius', String(params.radius));
   qs.set('limit', String(params.limit));
   qs.set('offset', String(params.offset));
 

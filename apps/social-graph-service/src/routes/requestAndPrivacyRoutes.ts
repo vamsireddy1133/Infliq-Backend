@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { mainController } from '../controllers/mainController';
+import { socialExtendedController } from '../controllers/socialExtendedController';
 import { authenticate } from '../middlewares';
 
 const router = Router();
@@ -16,5 +17,14 @@ router.post('/requests/:requestId/reject', authenticate, mainController.requestA
 // Friends & Social Privacy Preferences
 router.get('/privacy', authenticate, mainController.requestAndPrivacy.getPrivacy);
 router.patch('/privacy', authenticate, mainController.requestAndPrivacy.updatePrivacy);
+
+// Close Friends (#9), Restricted Accounts (#10) & Suggested Creators (#11)
+router.get('/close-friends', authenticate, socialExtendedController.listCloseFriends);
+router.post('/close-friends/:targetUserId', authenticate, socialExtendedController.addCloseFriend);
+router.delete('/close-friends/:targetUserId', authenticate, socialExtendedController.removeCloseFriend);
+router.get('/restricted', authenticate, socialExtendedController.listRestricted);
+router.post('/restrict/:targetUserId', authenticate, socialExtendedController.restrictUser);
+router.delete('/restrict/:targetUserId', authenticate, socialExtendedController.unrestrictUser);
+router.get('/suggestions', authenticate, socialExtendedController.getSuggestions);
 
 export default router;

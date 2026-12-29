@@ -5,6 +5,7 @@ import { authenticate, internalOnly } from '../middlewares';
 export const publicNotificationRoutes = Router();
 publicNotificationRoutes.get('/', authenticate, notificationController.list);
 publicNotificationRoutes.get('/unread-count', authenticate, notificationController.unreadCount);
+publicNotificationRoutes.get('/stream', authenticate, notificationController.stream);
 publicNotificationRoutes.patch('/read-all', authenticate, notificationController.markAllRead);
 publicNotificationRoutes.patch('/:id/read', authenticate, notificationController.markRead);
 publicNotificationRoutes.delete('/:id', authenticate, notificationController.remove);

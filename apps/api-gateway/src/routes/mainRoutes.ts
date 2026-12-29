@@ -172,12 +172,53 @@ mainRoutes.get('/api/search', async (req, res) => {
   });
 });
 
+// Profile convenience routes forwarded to post-media-service (#6 Tagged Posts & #8 Story Highlights)
+mainRoutes.get('/api/users/:id/tagged-posts', async (req, res) => {
+  try {
+    const qs = new URLSearchParams({
+      taggedUserId: req.params.id,
+      limit: String(req.query.limit || 20),
+      offset: String(req.query.offset || 0),
+    });
+    const headers: Record<string, string> = {};
+    if (req.headers.authorization) headers.Authorization = req.headers.authorization;
+    const upstream = await fetch(`${serviceTargets.posts}/api/posts?${qs.toString()}`, {
+      headers,
+      signal: AbortSignal.timeout(4000),
+    });
+    const body = await upstream.json();
+    res.status(upstream.status).json(body);
+  } catch {
+    res.status(502).json({ success: false, code: 'BAD_GATEWAY', error: 'Upstream service unavailable' });
+  }
+});
+
+mainRoutes.get('/api/users/:id/highlights', async (req, res) => {
+  try {
+    const headers: Record<string, string> = {};
+    if (req.headers.authorization) headers.Authorization = req.headers.authorization;
+    const upstream = await fetch(`${serviceTargets.posts}/api/posts/highlights/user/${req.params.id}`, {
+      headers,
+      signal: AbortSignal.timeout(4000),
+    });
+    const body = await upstream.json();
+    res.status(upstream.status).json(body);
+  } catch {
+    res.status(502).json({ success: false, code: 'BAD_GATEWAY', error: 'Upstream service unavailable' });
+  }
+});
+
 // Phase 1 active routes
 mountProxy('/api/auth', serviceTargets.auth);
 mountProxy('/api/users', serviceTargets.auth);
+mountProxy('/api/support', serviceTargets.auth);
 mountProxy('/api/social', serviceTargets.social);
 mountProxy('/api/posts', serviceTargets.posts);
 mountProxy('/api/media', serviceTargets.posts);
+mountProxy('/api/events', serviceTargets.posts);
+mountProxy('/api/hashtags', serviceTargets.posts);
+mountProxy('/api/analytics', serviceTargets.posts);
+mountProxy('/api/debates', serviceTargets.posts);
 mountProxy('/api/feed', serviceTargets.feed);
 mountProxy('/api/engagement', serviceTargets.engagement);
 mountProxy('/api/admin', serviceTargets.admin);

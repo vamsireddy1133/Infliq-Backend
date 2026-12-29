@@ -11,6 +11,9 @@ export const createPostSchema = z
     hashtags: z.array(z.string().max(60)).max(30).default([]),
     mediaIds: z.array(z.string().uuid()).max(10).default([]),
     location: z.string().max(140).default(''),
+    city: z.string().max(120).nullable().optional(),
+    lat: z.number().min(-90).max(90).nullable().optional(),
+    lng: z.number().min(-180).max(180).nullable().optional(),
     taggedUserIds: z.array(z.string().uuid()).max(30).default([]),
     audioTrack: z
       .object({
@@ -71,16 +74,21 @@ export const PostModel = {
     feedChannel?: string;
     communityId?: string;
     authorId?: string;
+    taggedUserId?: string;
     category?: string;
     hashtag?: string;
     location?: string;
+    city?: string;
+    lat?: number;
+    lng?: number;
+    radiusKm?: number;
     excludeAuthorIds?: string[];
     activeStoriesOnly?: boolean;
     limit: number;
     offset: number;
   }) {
     const query = db('posts')
-      .where({ status: 'published', visibility: 'public', is_archived: false })
+      .where({ status: 'published', visibility: 'public', is_archived: false, is_draft: false })
       .orderBy('created_at', 'desc')
       .limit(params.limit)
       .offset(params.offset);
@@ -95,12 +103,38 @@ export const PostModel = {
     if (params.feedChannel) query.andWhere({ feed_channel: params.feedChannel });
     if (params.communityId) query.andWhere({ community_id: params.communityId });
     if (params.authorId) query.andWhere({ author_id: params.authorId });
+    if (params.taggedUserId) {
+      query.andWhereRaw('tagged_user_ids::text LIKE ?', [`%"${params.taggedUserId}"%`]);
+    }
     if (params.category) query.andWhere({ category: params.category });
     if (params.hashtag) {
       query.andWhereRaw('LOWER(hashtags::text) LIKE LOWER(?)', [`%"${params.hashtag.replace(/^#/, '')}"%`]);
     }
     if (params.location) {
       query.andWhereRaw('LOWER(location) LIKE LOWER(?)', [`%${params.location.trim()}%`]);
+    }
+    if (params.city) {
+      query.andWhere((qb) => {
+        qb.whereRaw('LOWER(city) LIKE LOWER(?)', [`%${params.city!.trim()}%`]).orWhereRaw(
+          'LOWER(location) LIKE LOWER(?)',
+          [`%${params.city!.trim()}%`]
+        );
+      });
+    }
+    if (
+      typeof params.lat === 'number' &&
+      !Number.isNaN(params.lat) &&
+      typeof params.lng === 'number' &&
+      !Number.isNaN(params.lng)
+    ) {
+      const radiusKm = Math.min(Math.max(params.radiusKm || 50, 1), 500);
+      const latDelta = radiusKm / 111;
+      const lngDelta = radiusKm / (111 * Math.max(Math.cos((params.lat * Math.PI) / 180), 0.1));
+      query
+        .whereNotNull('lat')
+        .whereNotNull('lng')
+        .whereBetween('lat', [params.lat - latDelta, params.lat + latDelta])
+        .whereBetween('lng', [params.lng - lngDelta, params.lng + lngDelta]);
     }
     if (params.excludeAuthorIds && params.excludeAuthorIds.length > 0) {
       query.whereNotIn('author_id', params.excludeAuthorIds);

@@ -70,6 +70,25 @@ export const InteractionModel = {
     return db('post_saves').where({ user_id: userId }).orderBy('created_at', 'desc').limit(limit).offset(offset);
   },
 
+  listLikedByUser(userId: string, limit: number, offset: number) {
+    return db('post_likes').where({ user_id: userId }).orderBy('created_at', 'desc').limit(limit).offset(offset);
+  },
+
+  async repost(postId: string, userId: string, caption = ''): Promise<{ reposted: boolean; repostsCount: number }> {
+    await db('post_reposts')
+      .insert({ post_id: postId, user_id: userId, caption })
+      .onConflict(['post_id', 'user_id'])
+      .ignore();
+    const row = await db('post_reposts').where({ post_id: postId }).count('* as cnt').first();
+    return { reposted: true, repostsCount: Number(row?.cnt || 0) };
+  },
+
+  async unrepost(postId: string, userId: string): Promise<{ reposted: boolean; repostsCount: number }> {
+    await db('post_reposts').where({ post_id: postId, user_id: userId }).del();
+    const row = await db('post_reposts').where({ post_id: postId }).count('* as cnt').first();
+    return { reposted: false, repostsCount: Number(row?.cnt || 0) };
+  },
+
   async recordShare(postId: string, userId: string, channel: string, recipientIds: string[]) {
     const [share] = await db('post_shares')
       .insert({ post_id: postId, user_id: userId, channel, recipient_ids: JSON.stringify(recipientIds) })

@@ -55,6 +55,40 @@ export const notificationController = {
     }
   },
 
+  async stream(req: Request, res: Response) {
+    const userId = req.user!.sub;
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+
+    let lastCount = -1;
+    const sendUnread = async () => {
+      try {
+        const unreadCount = await NotificationModel.countUnread(userId);
+        if (unreadCount !== lastCount) {
+          lastCount = unreadCount;
+          res.write(`event: unread\ndata: ${JSON.stringify({ unreadCount, ts: Date.now() })}\n\n`);
+        } else {
+          res.write(`: heartbeat ${Date.now()}\n\n`);
+        }
+      } catch {
+        // non-fatal
+      }
+    };
+
+    await sendUnread();
+    const timer = setInterval(() => {
+      void sendUnread();
+    }, 15_000);
+
+    req.on('close', () => {
+      clearInterval(timer);
+      res.end();
+    });
+  },
+
   async markRead(req: Request, res: Response, next: NextFunction) {
     try {
       const [updated] = await NotificationModel.markRead(req.params.id, req.user!.sub);

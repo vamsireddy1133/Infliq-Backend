@@ -168,10 +168,18 @@ export const feedController = {
     try {
       const limit = Math.min(Number(req.query.limit || 20), 50);
       const offset = Math.max(Number(req.query.offset || 0), 0);
-      const bypassCache = req.query.refresh === 'true';
+      const city = req.query.city ? String(req.query.city).trim() : undefined;
+      const lat = req.query.lat !== undefined ? Number(req.query.lat) : undefined;
+      const lng = req.query.lng !== undefined ? Number(req.query.lng) : undefined;
+      const radius = req.query.radius !== undefined ? Number(req.query.radius) : undefined;
+      const bypassCache = req.query.refresh === 'true' || Boolean(city || lat !== undefined);
       const { posts, cached } = await fetchCachedChannelPosts({
-        cacheKey: `feed:channel:global_pulse:${offset}:${limit}`,
+        cacheKey: `feed:channel:global_pulse:${city || 'all'}:${lat ?? 'n'}:${lng ?? 'n'}:${radius ?? 'n'}:${offset}:${limit}`,
         feedChannel: 'global_pulse',
+        city,
+        lat,
+        lng,
+        radius,
         limit,
         offset,
         bypassCache,

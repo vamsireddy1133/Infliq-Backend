@@ -204,6 +204,79 @@ export const interactionController = {
     }
   },
 
+  async listLiked(req: Request, res: Response, next: NextFunction) {
+    try {
+      const userId = req.user!.sub;
+      const limit = Math.min(Number(req.query.limit || 30), 100);
+      const offset = Math.max(Number(req.query.offset || 0), 0);
+      const likedRows = await InteractionModel.listLikedByUser(userId, limit, offset);
+      const postIds = likedRows.map((r: Record<string, unknown>) => String(r.post_id));
+
+      if (postIds.length === 0) {
+        res.json({ success: true, posts: [] });
+        return;
+      }
+
+      const postsMap = new Map<string, Record<string, unknown>>();
+      try {
+        const batchRes = await fetch(`${POSTS_SERVICE_URL}/internal/posts/batch`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-internal-token': getInternalServiceToken() },
+          body: JSON.stringify({ postIds }),
+          signal: AbortSignal.timeout(4000),
+        });
+        if (batchRes.ok) {
+          const data = (await batchRes.json()) as { posts?: Array<Record<string, unknown>> };
+          for (const p of data.posts || []) postsMap.set(String(p.id), p);
+        }
+      } catch {
+        // non-fatal
+      }
+
+      const activePosts = postIds.map((id) => postsMap.get(id)).filter(Boolean) as Array<Record<string, unknown>>;
+      const authorIds = activePosts.filter((p) => !p.is_anonymous).map((p) => String(p.author_id));
+      const [summaries, metrics] = await Promise.all([
+        getUserSummaries(redis, authorIds),
+        InteractionModel.getBatchMetrics(activePosts.map((p) => String(p.id)), userId),
+      ]);
+
+      res.json({
+        success: true,
+        posts: activePosts.map((p) => ({
+          ...p,
+          author: p.is_anonymous ? null : summaries.get(String(p.author_id)) || null,
+          ...(metrics[String(p.id)] || {}),
+        })),
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async repostPost(req: Request, res: Response, next: NextFunction) {
+    try {
+      const postId = assertUuid(req.params.postId, 'postId');
+      const post = await resolvePostMeta(postId);
+      if (!post) throw new HttpError(404, 'Post not found', 'NOT_FOUND');
+      await assertNotBlocked(req.user!.sub, String(post.author_id));
+      const caption = req.body?.caption ? String(req.body.caption).slice(0, 500) : '';
+      const result = await InteractionModel.repost(postId, req.user!.sub, caption);
+      res.status(201).json({ success: true, postId, ...result });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async unrepostPost(req: Request, res: Response, next: NextFunction) {
+    try {
+      const postId = assertUuid(req.params.postId, 'postId');
+      const result = await InteractionModel.unrepost(postId, req.user!.sub);
+      res.json({ success: true, postId, ...result });
+    } catch (err) {
+      next(err);
+    }
+  },
+
   async sharePost(req: Request, res: Response, next: NextFunction) {
     try {
       const postId = assertUuid(req.params.postId, 'postId');

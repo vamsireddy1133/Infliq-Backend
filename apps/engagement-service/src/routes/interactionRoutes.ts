@@ -12,10 +12,13 @@ router.get('/posts/:postId/likes', mainController.interaction.listLikers);
 router.post('/posts/:postId/react', authenticate, mainController.interaction.reactPost);
 router.delete('/posts/:postId/react', authenticate, mainController.interaction.unreactPost);
 
-// Saves & Shares ("Save & Report", "Share / Post", "Onclick-Send")
+// Saves, Likes History, Reposts & Shares
 router.post('/posts/:postId/save', authenticate, mainController.interaction.savePost);
 router.delete('/posts/:postId/save', authenticate, mainController.interaction.unsavePost);
 router.get('/saved', authenticate, mainController.interaction.listSaved);
+router.get('/liked', authenticate, mainController.interaction.listLiked);
+router.post('/posts/:postId/repost', authenticate, mainController.interaction.repostPost);
+router.delete('/posts/:postId/repost', authenticate, mainController.interaction.unrepostPost);
 router.post('/posts/:postId/share', authenticate, mainController.interaction.sharePost);
 
 // Comments & Replies ("Comments", Vision "Sort by")

@@ -22,6 +22,7 @@ export const updateAccessibilitySchema = z.object({
   autoplayVideos: z.boolean().optional(),
   showCaptions: z.boolean().optional(),
   imageDescriptions: z.boolean().optional(),
+  textSize: z.enum(['small', 'medium', 'large', 'xlarge']).optional(),
 });
 
 export const updateSecurityPrefsSchema = z.object({

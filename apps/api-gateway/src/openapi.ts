@@ -188,6 +188,7 @@ export const openApiSpec = {
         responses: { '200': { description: 'OK' } },
       },
     },
+    '/api/auth/2fa/recovery-codes': { post: { tags: ['Authentication'], 'x-new': true, summary: 'Generate 8 one-time 2FA backup recovery codes', security: [{ bearerAuth: [] }], responses: { '201': { description: 'Created' } } } },
     '/api/auth/refresh': {
       post: {
         tags: ['Authentication'],
@@ -263,6 +264,20 @@ export const openApiSpec = {
     },
     '/api/users/search': { get: { tags: ['Profile & Settings'], 'x-new': true, summary: 'Search active users by username or name (?q=...)', responses: { '200': { description: 'OK' } } } },
     '/api/users/by-username/{username}': { get: { tags: ['Profile & Settings'], 'x-new': true, summary: 'Get public user profile by @username', responses: { '200': { description: 'OK' }, '404': { description: 'Not found' } } } },
+    '/api/users/{id}/tagged-posts': { get: { tags: ['Profile & Settings'], 'x-new': true, summary: 'List posts where a user is tagged', responses: { '200': { description: 'OK' } } } },
+    '/api/users/{id}/highlights': { get: { tags: ['Posts, Stories & Media'], 'x-new': true, summary: 'List Story Highlights for a user profile', responses: { '200': { description: 'OK' } } } },
+    '/api/users/me/time-spent': {
+      get: { tags: ['Profile & Settings'], 'x-new': true, summary: 'Get daily & average app time spent', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
+      post: { tags: ['Profile & Settings'], 'x-new': true, summary: 'Log app usage seconds for today', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
+    },
+    '/api/users/me/preferences/data-saver': { patch: { tags: ['Profile & Settings'], 'x-new': true, summary: 'Toggle Data Saver preference', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+    '/api/users/me/security/emails': { get: { tags: ['Authentication'], 'x-new': true, summary: 'List recent security emails sent to account', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+    '/api/users/me/verification-visibility': { patch: { tags: ['Profile & Settings'], 'x-new': true, summary: 'Toggle Verified badge visibility on profile', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+    '/api/support/tickets': {
+      post: { tags: ['Profile & Settings'], 'x-new': true, summary: 'Create a Support / Report a Problem ticket', security: [{ bearerAuth: [] }], responses: { '201': { description: 'Created' } } },
+      get: { tags: ['Profile & Settings'], 'x-new': true, summary: 'List my support tickets', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
+    },
+    '/api/support/tickets/{id}': { get: { tags: ['Profile & Settings'], 'x-new': true, summary: 'Get support ticket detail', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
 
     // Social Graph Service (Service #2 — Mobile + Web Figma aligned)
     '/api/social/follow/{targetUserId}': {
@@ -290,6 +305,29 @@ export const openApiSpec = {
       get: { tags: ['Social Graph & Communities'], summary: 'List/discover communities', responses: { '200': { description: 'OK' } } },
     },
     '/api/social/communities/mine': { get: { tags: ['Social Graph & Communities'], summary: 'List joined communities', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+    '/api/social/communities/bookmarked': { get: { tags: ['Social Graph & Communities'], 'x-new': true, summary: 'List bookmarked / favorite communities', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+    '/api/social/communities/{id}/bookmark': {
+      post: { tags: ['Social Graph & Communities'], 'x-new': true, summary: 'Bookmark a community', security: [{ bearerAuth: [] }], responses: { '201': { description: 'Bookmarked' } } },
+      delete: { tags: ['Social Graph & Communities'], 'x-new': true, summary: 'Remove community bookmark', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Removed' } } },
+    },
+    '/api/social/communities/{id}/requests': {
+      post: { tags: ['Social Graph & Communities'], 'x-new': true, summary: 'Request to join a private community', security: [{ bearerAuth: [] }], responses: { '201': { description: 'Requested' } } },
+      get: { tags: ['Social Graph & Communities'], 'x-new': true, summary: 'List pending join requests (owner/moderator)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
+    },
+    '/api/social/communities/{id}/requests/{reqId}/approve': { post: { tags: ['Social Graph & Communities'], 'x-new': true, summary: 'Approve a private community join request', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Approved' } } } },
+    '/api/social/communities/{id}/members/{userId}/role': { patch: { tags: ['Social Graph & Communities'], 'x-new': true, summary: 'Update community member role (owner only)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Updated' } } } },
+    '/api/social/communities/{id}/members/{userId}': { delete: { tags: ['Social Graph & Communities'], 'x-new': true, summary: 'Remove/kick a community member (owner/moderator)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Removed' } } } },
+    '/api/social/close-friends': { get: { tags: ['Social Graph & Communities'], 'x-new': true, summary: 'List Close Friends', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+    '/api/social/close-friends/{targetUserId}': {
+      post: { tags: ['Social Graph & Communities'], 'x-new': true, summary: 'Add user to Close Friends', security: [{ bearerAuth: [] }], responses: { '201': { description: 'Added' } } },
+      delete: { tags: ['Social Graph & Communities'], 'x-new': true, summary: 'Remove user from Close Friends', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Removed' } } },
+    },
+    '/api/social/restricted': { get: { tags: ['Social Graph & Communities'], 'x-new': true, summary: 'List Restricted Accounts', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+    '/api/social/restrict/{targetUserId}': {
+      post: { tags: ['Social Graph & Communities'], 'x-new': true, summary: 'Restrict a user account', security: [{ bearerAuth: [] }], responses: { '201': { description: 'Restricted' } } },
+      delete: { tags: ['Social Graph & Communities'], 'x-new': true, summary: 'Unrestrict a user account', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Unrestricted' } } },
+    },
+    '/api/social/suggestions': { get: { tags: ['Social Graph & Communities'], 'x-new': true, summary: 'Get suggested / popular creators to follow', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
     '/api/social/communities/{id}/join': { post: { tags: ['Social Graph & Communities'], summary: 'Join community', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
     '/api/social/communities/{id}/leave': { delete: { tags: ['Social Graph & Communities'], summary: 'Leave community', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
     '/api/social/communities/{id}/members': { get: { tags: ['Social Graph & Communities'], summary: 'List community members (Redis MGET hydrated)', responses: { '200': { description: 'OK' } } } },
@@ -358,6 +396,56 @@ export const openApiSpec = {
     },
     '/api/posts/stories': { get: { tags: ['Posts, Stories & Media'], summary: 'List active 24h stories (own + following, sorted unseen-first with hasSeen)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
     '/api/posts/stories/archive': { get: { tags: ['Posts, Stories & Media'], 'x-new': true, summary: 'List owner expired/archived stories (Story Archive)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+    '/api/posts/highlights': { post: { tags: ['Posts, Stories & Media'], 'x-new': true, summary: 'Create a Story Highlight', security: [{ bearerAuth: [] }], responses: { '201': { description: 'Created' } } } },
+    '/api/posts/highlights/{id}': {
+      patch: { tags: ['Posts, Stories & Media'], 'x-new': true, summary: 'Edit a Story Highlight', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Updated' } } },
+      delete: { tags: ['Posts, Stories & Media'], 'x-new': true, summary: 'Delete a Story Highlight', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Deleted' } } },
+    },
+    '/api/posts/drafts': {
+      get: { tags: ['Posts, Stories & Media'], 'x-new': true, summary: 'List saved post drafts', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
+      post: { tags: ['Posts, Stories & Media'], 'x-new': true, summary: 'Save a new post draft', security: [{ bearerAuth: [] }], responses: { '201': { description: 'Created' } } },
+    },
+    '/api/posts/drafts/{id}': {
+      patch: { tags: ['Posts, Stories & Media'], 'x-new': true, summary: 'Edit or publish a post draft', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Updated' } } },
+      delete: { tags: ['Posts, Stories & Media'], 'x-new': true, summary: 'Delete a post draft', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Deleted' } } },
+    },
+    '/api/posts/scheduled': {
+      get: { tags: ['Posts, Stories & Media'], 'x-new': true, summary: 'List scheduled posts', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
+      post: { tags: ['Posts, Stories & Media'], 'x-new': true, summary: 'Create a scheduled post (future ISO timestamp)', security: [{ bearerAuth: [] }], responses: { '201': { description: 'Created' } } },
+    },
+    '/api/posts/scheduled/{id}': { delete: { tags: ['Posts, Stories & Media'], 'x-new': true, summary: 'Cancel/delete a scheduled post', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Deleted' } } } },
+    '/api/media/audio-tracks': { get: { tags: ['Posts, Stories & Media'], 'x-new': true, summary: 'Browse/search audio & music track catalog', responses: { '200': { description: 'OK' } } } },
+    '/api/media/audio-tracks/trending': { get: { tags: ['Posts, Stories & Media'], 'x-new': true, summary: 'List trending audio tracks for Reels/Stories', responses: { '200': { description: 'OK' } } } },
+    '/api/events': {
+      get: { tags: ['Feeds'], 'x-new': true, summary: 'Discover events (filter by ?city=&category=&q=&fromDate=)', responses: { '200': { description: 'OK' } } },
+      post: { tags: ['Feeds'], 'x-new': true, summary: 'Create an event', security: [{ bearerAuth: [] }], responses: { '201': { description: 'Created' } } },
+    },
+    '/api/events/{id}': { get: { tags: ['Feeds'], 'x-new': true, summary: 'Get event detail + attendeesCount', responses: { '200': { description: 'OK' } } } },
+    '/api/events/{id}/book': {
+      post: { tags: ['Feeds'], 'x-new': true, summary: 'Book/RSVP to an event', security: [{ bearerAuth: [] }], responses: { '201': { description: 'Booked' } } },
+      delete: { tags: ['Feeds'], 'x-new': true, summary: 'Cancel event booking', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Cancelled' } } },
+    },
+    '/api/hashtags/trending': { get: { tags: ['Feeds'], 'x-new': true, summary: 'List trending hashtags with post counts', responses: { '200': { description: 'OK' } } } },
+    '/api/hashtags/{tag}/posts': { get: { tags: ['Feeds'], 'x-new': true, summary: 'List posts for a specific hashtag', responses: { '200': { description: 'OK' } } } },
+    '/api/hashtags/{tag}/follow': {
+      post: { tags: ['Feeds'], 'x-new': true, summary: 'Follow a hashtag', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Following' } } },
+      delete: { tags: ['Feeds'], 'x-new': true, summary: 'Unfollow a hashtag', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Unfollowed' } } },
+    },
+    '/api/analytics/overview': { get: { tags: ['Profile & Settings'], 'x-new': true, summary: 'Creator Insights overview (posts, stories, views, reach)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+    '/api/analytics/posts/{postId}': { get: { tags: ['Profile & Settings'], 'x-new': true, summary: 'Per-post creator analytics (views, unique viewers)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+    '/api/debates': {
+      get: { tags: ['Feeds'], 'x-new': true, summary: 'List active debates & polls', responses: { '200': { description: 'OK' } } },
+      post: { tags: ['Feeds'], 'x-new': true, summary: 'Create a debate / poll', security: [{ bearerAuth: [] }], responses: { '201': { description: 'Created' } } },
+    },
+    '/api/debates/{id}': { get: { tags: ['Feeds'], 'x-new': true, summary: 'Get debate details, poll vote counts & comments', responses: { '200': { description: 'OK' } } } },
+    '/api/debates/{id}/vote': { post: { tags: ['Feeds'], 'x-new': true, summary: 'Cast or update vote on a debate poll', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Voted' } } } },
+    '/api/debates/{id}/comments': { post: { tags: ['Feeds'], 'x-new': true, summary: 'Add a comment to a debate', security: [{ bearerAuth: [] }], responses: { '201': { description: 'Created' } } } },
+    '/api/engagement/liked': { get: { tags: ['Engagement'], 'x-new': true, summary: 'List hydrated posts liked by the current user', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+    '/api/engagement/posts/{postId}/repost': {
+      post: { tags: ['Engagement'], 'x-new': true, summary: 'Repost a post or short', security: [{ bearerAuth: [] }], responses: { '201': { description: 'Reposted' } } },
+      delete: { tags: ['Engagement'], 'x-new': true, summary: 'Undo repost', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Unreposted' } } },
+    },
+    '/api/notifications/stream': { get: { tags: ['Notifications & Push'], 'x-new': true, summary: 'Real-time Server-Sent Events (SSE) stream for live unread badge counts', security: [{ bearerAuth: [] }], responses: { '200': { description: 'text/event-stream' } } } },
     '/api/posts/search': { get: { tags: ['Posts, Stories & Media'], 'x-new': true, summary: 'Search public posts by caption, title, hashtag, or location (?q=...)', responses: { '200': { description: 'OK' } } } },
     '/api/search': {
       get: {
