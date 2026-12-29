@@ -416,16 +416,16 @@ export const INFLIQ_SWAGGER_CSS = `
   .infliq-copy-prompt-btn {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
-    padding: 3px 10px;
-    border-radius: 999px;
-    border: 1px solid #DDD6FE;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border-radius: 8px;
+    border: 1px solid #E2E8F0;
     background: #FFFFFF;
     color: #5B21B6;
-    font-size: 11px;
-    font-weight: 600;
     cursor: pointer;
-    white-space: nowrap;
+    flex-shrink: 0;
     transition: all 0.15s ease;
   }
   .infliq-copy-prompt-btn:hover {
@@ -438,8 +438,8 @@ export const INFLIQ_SWAGGER_CSS = `
     color: #166534;
   }
   .infliq-section-prompt-btn {
-    padding: 4px 11px;
-    font-size: 11.5px;
+    width: 30px;
+    height: 30px;
     margin-right: 6px;
   }
 `;
@@ -447,7 +447,8 @@ export const INFLIQ_SWAGGER_CSS = `
 export const INFLIQ_SWAGGER_JS = `
 (function () {
   var SEARCH_SVG = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>';
-  var COPY_SVG = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
+  var COPY_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
+  var CHECK_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>';
   var cachedSpec = null;
   var tagCounts = {};
   var tagNewOps = {};
@@ -464,7 +465,7 @@ export const INFLIQ_SWAGGER_JS = `
   function copyTextToClipboard(text, btn, defaultHtml) {
     function markCopied() {
       btn.classList.add('copied');
-      btn.textContent = '✓ Copied!';
+      btn.innerHTML = CHECK_SVG;
       setTimeout(function () {
         btn.classList.remove('copied');
         btn.innerHTML = defaultHtml;
@@ -678,7 +679,7 @@ export const INFLIQ_SWAGGER_JS = `
         promptBtn.type = 'button';
         promptBtn.className = 'infliq-copy-prompt-btn';
         promptBtn.title = 'Copy UI implementation prompt for this API (Web & Mobile)';
-        var promptBtnHtml = COPY_SVG + '<span>Copy Prompt</span>';
+        var promptBtnHtml = COPY_SVG;
         promptBtn.innerHTML = promptBtnHtml;
         promptBtn.addEventListener('click', function (e) {
           e.stopPropagation();
@@ -773,7 +774,7 @@ export const INFLIQ_SWAGGER_JS = `
         secPromptBtn.type = 'button';
         secPromptBtn.className = 'infliq-copy-prompt-btn infliq-section-prompt-btn';
         secPromptBtn.title = 'Copy UI implementation prompt for the entire ' + rawTag + ' section (Web & Mobile)';
-        var secBtnHtml = COPY_SVG + '<span>Copy Prompt</span>';
+        var secBtnHtml = COPY_SVG;
         secPromptBtn.innerHTML = secBtnHtml;
         secPromptBtn.addEventListener('click', function (e) {
           e.stopPropagation();
