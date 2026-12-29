@@ -181,7 +181,7 @@ export async function verifyAndConsumeOtp(
     const ok = await redis.get(vKey);
     if (ok) {
       const ptrKey = `otp:verified-ptr:${purpose}:${norm}`;
-      await redis.del(vKey, verifiedCodeKey(purpose, norm), ptrKey);
+      await redis.del(vKey, verifiedCodeKey(purpose, norm), ptrKey, cooldownKey(purpose, norm));
       return norm;
     }
     throw new HttpError(400, 'Verification token expired or invalid', 'OTP_INVALID');
@@ -199,7 +199,7 @@ export async function verifyAndConsumeOtp(
   if (preVerifiedHash && preVerifiedHash === candidateHash) {
     const ptrKey = `otp:verified-ptr:${purpose}:${norm}`;
     const linkedToken = await redis.get(ptrKey);
-    const keysToDel = [vCodeKey, ptrKey];
+    const keysToDel = [vCodeKey, ptrKey, cooldownKey(purpose, norm)];
     if (linkedToken) keysToDel.push(verifiedTokenKey(purpose, norm, linkedToken));
     await redis.del(...keysToDel);
     return norm;
@@ -223,6 +223,6 @@ export async function verifyAndConsumeOtp(
     throw new HttpError(400, 'Invalid verification code', 'OTP_INVALID');
   }
 
-  await redis.del(key, attKey);
+  await redis.del(key, attKey, cooldownKey(purpose, norm));
   return norm;
 }

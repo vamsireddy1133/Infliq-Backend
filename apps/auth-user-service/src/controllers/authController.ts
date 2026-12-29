@@ -679,6 +679,16 @@ export const authController = {
 
       const record = await AuthModel.consumeRefreshTokenAtomic(tokenHash);
       if (!record) {
+        // Wait briefly for an in-flight concurrent request to populate the 8s grace cache
+        for (const delayMs of [60, 120, 200]) {
+          await new Promise((r) => setTimeout(r, delayMs));
+          const retryGrace = await redis.get(graceKey).catch(() => null);
+          if (retryGrace) {
+            const cached = JSON.parse(retryGrace) as { sessionId: string; accessToken: string; refreshToken: string };
+            res.json({ success: true, ...cached });
+            return;
+          }
+        }
         const existing = await AuthModel.findRefreshTokenAnyState(tokenHash);
         if (existing && existing.revoked) {
           await AuthModel.revokeAllUserSessions(String(existing.user_id));
