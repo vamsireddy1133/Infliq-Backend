@@ -102,6 +102,30 @@ export const PostModel = {
       .limit(limit);
   },
 
+  listActiveStoriesByAuthors(authorIds: string[], limit: number) {
+    if (authorIds.length === 0) return Promise.resolve([]);
+    return db('posts')
+      .whereIn('author_id', authorIds)
+      .andWhere({ type: 'story', status: 'published', is_archived: false })
+      .whereIn('visibility', ['public', 'followers'])
+      .andWhere((qb) => qb.whereNull('expires_at').orWhere('expires_at', '>', new Date()))
+      .orderBy('created_at', 'desc')
+      .limit(limit);
+  },
+
+  async getViewedPostIdsByViewer(postIds: string[], viewerId: string): Promise<Set<string>> {
+    const set = new Set<string>();
+    if (postIds.length === 0 || !viewerId) return set;
+    const rows = await db('post_views')
+      .select('post_id')
+      .where({ viewer_id: viewerId })
+      .whereIn('post_id', postIds);
+    for (const r of rows as Array<{ post_id: string }>) {
+      set.add(String(r.post_id));
+    }
+    return set;
+  },
+
   async updateByAuthor(id: string, authorId: string, fields: Record<string, unknown>) {
     const [updated] = await db('posts')
       .where({ id, author_id: authorId })

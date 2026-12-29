@@ -181,6 +181,7 @@ services:
       KAFKA_CLIENT_ID: post-media-service
       JWT_SECRET: ${JWT_SECRET}
       AUTH_SERVICE_URL: http://auth-user-service:3001
+      SOCIAL_SERVICE_URL: http://social-graph-service:3002
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN}
       AWS_REGION: ${AWS_REGION:-ap-south-2}
       S3_BUCKET: ${S3_BUCKET:-infliq-media-dev}

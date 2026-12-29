@@ -22,6 +22,8 @@ export const DATABASE_URL =
 export const S3_BUCKET = process.env.S3_BUCKET || 'infliq-media-dev';
 export const AWS_REGION = process.env.AWS_REGION || 'ap-south-1';
 export const CDN_BASE_URL = (process.env.CDN_BASE_URL || 'https://media.infliq.com').replace(/\/$/, '');
+export const SOCIAL_SERVICE_URL = (process.env.SOCIAL_SERVICE_URL || 'http://localhost:3002').replace(/\/$/, '');
+export const INTERNAL_TOKEN = process.env.INTERNAL_SERVICE_TOKEN || 'infliq-internal-dev-token';
 
 export const db = createDb(DATABASE_URL, path.resolve(__dirname, '../../migrations'));
 export const redis = createRedisClient();

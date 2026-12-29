@@ -1,7 +1,7 @@
 import type { Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import { getUserSummaries, HttpError, KAFKA_TOPICS } from '@infliq/shared';
-import { kafkaProducer, logger, redis } from '../config';
+import { INTERNAL_TOKEN, kafkaProducer, logger, redis, SOCIAL_SERVICE_URL } from '../config';
 import { MediaModel } from '../models/media';
 import { createPostSchema, PostModel, updatePostSchema } from '../models/post';
 
@@ -106,17 +106,57 @@ export const postController = {
 
   async listStories(req: Request, res: Response, next: NextFunction) {
     try {
+      const viewerId = req.user?.sub;
+      if (!viewerId) {
+        return res.json({ success: true, stories: [] });
+      }
+
       const limit = Math.min(Number(req.query.limit || 30), 100);
-      const posts = await PostModel.listFiltered({ type: 'story', activeStoriesOnly: true, limit, offset: 0 });
+      let followingIds: string[] = [];
+      try {
+        const followRes = await fetch(`${SOCIAL_SERVICE_URL}/internal/social/following-ids/${viewerId}`, {
+          headers: { 'x-internal-token': INTERNAL_TOKEN },
+          signal: AbortSignal.timeout(3000),
+        });
+        if (followRes.ok) {
+          const data = (await followRes.json()) as { ids?: string[] };
+          followingIds = Array.isArray(data.ids) ? data.ids : [];
+        }
+      } catch (err) {
+        logger.warn('Failed to fetch following IDs for stories; falling back to own stories only', {
+          viewerId,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+
+      // Instagram rule: story tray contains ONLY your own active stories + active stories from accounts you follow
+      const allowedAuthorIds = Array.from(new Set([viewerId, ...followingIds]));
+      const posts = await PostModel.listActiveStoriesByAuthors(allowedAuthorIds, limit);
       const storyIds = posts.map((p: Record<string, unknown>) => String(p.id));
-      const [hydrated, viewerCounts] = await Promise.all([
+      const [hydrated, viewerCounts, viewedSet] = await Promise.all([
         hydratePosts(posts),
         PostModel.getViewerCountsBatch(storyIds),
+        PostModel.getViewedPostIdsByViewer(storyIds, viewerId),
       ]);
-      const stories = hydrated.map((s) => ({
-        ...s,
-        viewersCount: viewerCounts.get(String(s.id)) ?? 0,
-      }));
+
+      const stories = hydrated
+        .map((s): Record<string, unknown> & { isOwn: boolean; hasSeen: boolean; viewersCount: number } => {
+          const isOwn = String(s.author_id) === viewerId;
+          const hasSeen = viewedSet.has(String(s.id));
+          return {
+            ...s,
+            isOwn,
+            hasSeen,
+            viewersCount: isOwn ? viewerCounts.get(String(s.id)) ?? 0 : 0,
+          };
+        })
+        // Instagram tray ordering: own story first -> unseen stories -> seen stories -> newest first
+        .sort((a, b) => {
+          if (a.isOwn !== b.isOwn) return a.isOwn ? -1 : 1;
+          if (a.hasSeen !== b.hasSeen) return a.hasSeen ? 1 : -1;
+          return new Date(String(b.created_at)).getTime() - new Date(String(a.created_at)).getTime();
+        });
+
       res.json({ success: true, stories });
     } catch (err) {
       next(err);

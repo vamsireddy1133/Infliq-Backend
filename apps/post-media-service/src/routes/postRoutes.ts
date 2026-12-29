@@ -6,7 +6,7 @@ import { authenticate, internalOnly } from '../middlewares';
 export const publicPostRoutes = Router();
 publicPostRoutes.post('/', authenticate, mainController.post.create);
 publicPostRoutes.get('/', mainController.post.list);
-publicPostRoutes.get('/stories', mainController.post.listStories);
+publicPostRoutes.get('/stories', optionalAuth(), mainController.post.listStories);
 publicPostRoutes.get('/shorts', mainController.post.listShorts);
 publicPostRoutes.get('/vision', mainController.post.listVision);
 publicPostRoutes.get('/ghost-notes', mainController.post.listGhostNotes);
