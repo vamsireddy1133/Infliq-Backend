@@ -250,6 +250,19 @@ export const INFLIQ_SWAGGER_CSS = `
     white-space: nowrap;
     margin-right: 6px;
   }
+  .infliq-module-new-count {
+    display: inline-flex;
+    align-items: center;
+    padding: 3px 10px;
+    border-radius: 999px;
+    background: #F5F3FF;
+    border: 1px solid #DDD6FE;
+    color: #5B21B6;
+    font-size: 11.5px;
+    font-weight: 700;
+    white-space: nowrap;
+    margin-right: 4px;
+  }
 
   /* Internal Module Search Bar */
   .infliq-module-search-bar {
@@ -407,10 +420,54 @@ export const INFLIQ_SWAGGER_JS = `
   var SEARCH_SVG = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>';
   var cachedSpec = null;
   var tagCounts = {};
+  var tagNewOps = {};
   var newOpKeys = {};
   var apiStatuses = {};
   var showOnlyNew = false;
   var totalApis = 0;
+
+  function getPendingNewCountForTag(tagKey) {
+    var list = tagNewOps[tagKey] || [];
+    var pending = 0;
+    for (var i = 0; i < list.length; i++) {
+      var st = apiStatuses[list[i]] || {};
+      if (!(st.web && st.app)) pending++;
+    }
+    return pending;
+  }
+
+  function refreshNewCountBadges() {
+    var totalPending = 0;
+    Object.keys(newOpKeys).forEach(function (k) {
+      var st = apiStatuses[k] || {};
+      if (!(st.web && st.app)) totalPending++;
+    });
+    var topBtn = document.getElementById('infliq-new-filter');
+    if (topBtn) topBtn.textContent = 'New APIs (' + totalPending + ')';
+
+    document.querySelectorAll('.opblock-tag-section').forEach(function (sec) {
+      var tagBtn = sec.querySelector('.opblock-tag');
+      if (!tagBtn) return;
+      var key = (tagBtn.getAttribute('data-tag') || '').trim().toLowerCase();
+      var pending = getPendingNewCountForTag(key);
+      var newBadge = tagBtn.querySelector('.infliq-module-new-count');
+      if (pending > 0) {
+        if (!newBadge) {
+          newBadge = document.createElement('span');
+          newBadge.className = 'infliq-module-new-count';
+          var countBadge = tagBtn.querySelector('.infliq-module-count');
+          var arrowBtn = tagBtn.querySelector('button.expand-operation');
+          if (countBadge) tagBtn.insertBefore(newBadge, countBadge);
+          else if (arrowBtn) tagBtn.insertBefore(newBadge, arrowBtn);
+          else tagBtn.appendChild(newBadge);
+        }
+        newBadge.textContent = pending + ' New';
+        newBadge.style.display = 'inline-flex';
+      } else if (newBadge) {
+        newBadge.style.display = 'none';
+      }
+    });
+  }
 
   function fetchApiStatuses() {
     return fetch('/docs/api-status')
@@ -480,6 +537,7 @@ export const INFLIQ_SWAGGER_JS = `
           var cur = Boolean((apiStatuses[opKey] || {}).web);
           saveApiStatus(opKey, 'web', !cur);
           syncBtns();
+          refreshNewCountBadges();
         });
 
         appBtn.addEventListener('click', function (e) {
@@ -488,6 +546,7 @@ export const INFLIQ_SWAGGER_JS = `
           var cur = Boolean((apiStatuses[opKey] || {}).app);
           saveApiStatus(opKey, 'app', !cur);
           syncBtns();
+          refreshNewCountBadges();
         });
 
         wrap.appendChild(newPill);
@@ -535,6 +594,23 @@ export const INFLIQ_SWAGGER_JS = `
         } else {
           tagBtn.appendChild(badge);
         }
+      }
+      var pendingNew = getPendingNewCountForTag(key);
+      var newBadge = tagBtn.querySelector('.infliq-module-new-count');
+      if (pendingNew > 0) {
+        if (!newBadge) {
+          newBadge = document.createElement('span');
+          newBadge.className = 'infliq-module-new-count';
+          var countEl = tagBtn.querySelector('.infliq-module-count');
+          var arrEl = tagBtn.querySelector('button.expand-operation');
+          if (countEl) tagBtn.insertBefore(newBadge, countEl);
+          else if (arrEl) tagBtn.insertBefore(newBadge, arrEl);
+          else tagBtn.appendChild(newBadge);
+        }
+        newBadge.textContent = pendingNew + ' New';
+        newBadge.style.display = 'inline-flex';
+      } else if (newBadge) {
+        newBadge.style.display = 'none';
       }
 
       // 2. Inject internal search bar inside each expanded service card
@@ -628,19 +704,24 @@ export const INFLIQ_SWAGGER_JS = `
         var spec = results[0];
         cachedSpec = spec;
         tagCounts = {};
+        tagNewOps = {};
         newOpKeys = {};
         totalApis = 0;
-        var newCount = 0;
         Object.keys(spec.paths || {}).forEach(function (p) {
           var methods = spec.paths[p] || {};
           Object.keys(methods).forEach(function (m) {
             totalApis++;
             var op = methods[m] || {};
-            if (op['x-new']) {
-              newOpKeys[m.toUpperCase() + ' ' + p] = true;
-              newCount++;
-            }
+            var opKey = m.toUpperCase() + ' ' + p;
             var tags = Array.isArray(op.tags) && op.tags.length ? op.tags : ['System'];
+            if (op['x-new']) {
+              newOpKeys[opKey] = true;
+              tags.forEach(function (t) {
+                var k = String(t).trim().toLowerCase();
+                if (!tagNewOps[k]) tagNewOps[k] = [];
+                tagNewOps[k].push(opKey);
+              });
+            }
             tags.forEach(function (t) {
               var k = String(t).trim().toLowerCase();
               tagCounts[k] = (tagCounts[k] || 0) + 1;
@@ -648,8 +729,8 @@ export const INFLIQ_SWAGGER_JS = `
           });
         });
         countBadge.textContent = totalApis + ' APIs';
-        if (newFilterBtn) newFilterBtn.textContent = 'New APIs (' + newCount + ')';
         decorateModuleCards();
+        refreshNewCountBadges();
       })
       .catch(function () {
         countBadge.textContent = 'Ready';
