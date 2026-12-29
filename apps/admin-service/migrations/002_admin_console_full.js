@@ -1,6 +1,6 @@
 exports.up = async function up(knex) {
   await knex.raw(`
-    ALTER TABLE admin_users
+    ALTER TABLE admins
       ADD COLUMN IF NOT EXISTS workspace VARCHAR(120) NOT NULL DEFAULT 'INFLIQ Global',
       ADD COLUMN IF NOT EXISTS location VARCHAR(120) NOT NULL DEFAULT 'Hyderabad, IN',
       ADD COLUMN IF NOT EXISTS last_login_at TIMESTAMPTZ NULL;

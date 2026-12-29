@@ -34,11 +34,11 @@ export const adminConsoleController = {
         })
         .parse(req.body);
 
-      const existing = await db('admin_users').whereRaw('LOWER(email) = LOWER(?)', [email]).first();
+      const existing = await db('admins').whereRaw('LOWER(email) = LOWER(?)', [email]).first();
       if (existing) throw new HttpError(409, 'Admin email already registered', 'CONFLICT');
 
       const passwordHash = await bcrypt.hash(password, 12);
-      const [admin] = await db('admin_users')
+      const [admin] = await db('admins')
         .insert({
           email: email.toLowerCase(),
           name,
@@ -62,7 +62,7 @@ export const adminConsoleController = {
   async recoverPassword(req: Request, res: Response, next: NextFunction) {
     try {
       const { email } = z.object({ email: z.string().email() }).parse(req.body);
-      const admin = await db('admin_users').whereRaw('LOWER(email) = LOWER(?)', [email]).first();
+      const admin = await db('admins').whereRaw('LOWER(email) = LOWER(?)', [email]).first();
       if (admin) {
         await AuditLogModel.record(String(admin.id), 'admin.password_recovery_requested', 'admin', String(admin.id), { email });
       }
@@ -75,7 +75,7 @@ export const adminConsoleController = {
   async unlockSession(req: Request, res: Response, next: NextFunction) {
     try {
       const { password } = z.object({ password: z.string().min(1) }).parse(req.body);
-      const admin = await db('admin_users').where({ id: req.user!.sub }).first();
+      const admin = await db('admins').where({ id: req.user!.sub }).first();
       if (!admin || !(await bcrypt.compare(password, admin.password_hash))) {
         throw new HttpError(401, 'Invalid password', 'UNAUTHORIZED');
       }
@@ -87,7 +87,7 @@ export const adminConsoleController = {
 
   async getMe(req: Request, res: Response, next: NextFunction) {
     try {
-      const admin = await db('admin_users').where({ id: req.user!.sub }).first();
+      const admin = await db('admins').where({ id: req.user!.sub }).first();
       if (!admin) throw new HttpError(404, 'Admin not found', 'NOT_FOUND');
       res.json({
         success: true,
@@ -115,7 +115,7 @@ export const adminConsoleController = {
           workspace: z.string().max(120).optional(),
         })
         .parse(req.body);
-      const [updated] = await db('admin_users')
+      const [updated] = await db('admins')
         .where({ id: req.user!.sub })
         .update({ ...patch, updated_at: db.fn.now() })
         .returning('*');
