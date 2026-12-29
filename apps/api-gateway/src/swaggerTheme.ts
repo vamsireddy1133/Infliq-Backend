@@ -413,14 +413,46 @@ export const INFLIQ_SWAGGER_CSS = `
     border-color: #86EFAC;
     color: #166534;
   }
+  .infliq-copy-prompt-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 10px;
+    border-radius: 999px;
+    border: 1px solid #DDD6FE;
+    background: #FFFFFF;
+    color: #5B21B6;
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: all 0.15s ease;
+  }
+  .infliq-copy-prompt-btn:hover {
+    background: #F5F3FF;
+    border-color: #C4B5FD;
+  }
+  .infliq-copy-prompt-btn.copied {
+    background: #DCFCE7;
+    border-color: #86EFAC;
+    color: #166534;
+  }
+  .infliq-section-prompt-btn {
+    padding: 4px 11px;
+    font-size: 11.5px;
+    margin-right: 6px;
+  }
 `;
 
 export const INFLIQ_SWAGGER_JS = `
 (function () {
   var SEARCH_SVG = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>';
+  var COPY_SVG = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
   var cachedSpec = null;
   var tagCounts = {};
   var tagNewOps = {};
+  var tagOpsMap = {};
+  var opSpecMap = {};
   var newOpKeys = {};
   var apiStatuses = {};
   var showOnlyNew = false;
@@ -428,6 +460,136 @@ export const INFLIQ_SWAGGER_JS = `
   var domObserver = null;
   var decorateTimer = null;
   var isDecorating = false;
+
+  function copyTextToClipboard(text, btn, defaultHtml) {
+    function markCopied() {
+      btn.classList.add('copied');
+      btn.textContent = '✓ Copied!';
+      setTimeout(function () {
+        btn.classList.remove('copied');
+        btn.innerHTML = defaultHtml;
+      }, 1800);
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(markCopied).catch(function () {
+        fallbackCopy(text, markCopied);
+      });
+    } else {
+      fallbackCopy(text, markCopied);
+    }
+  }
+
+  function fallbackCopy(text, onDone) {
+    var ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand('copy'); } catch (e) {}
+    document.body.removeChild(ta);
+    onDone();
+  }
+
+  function buildExampleFromSchema(schema) {
+    if (!schema || typeof schema !== 'object') return null;
+    if (schema.example !== undefined) return schema.example;
+    if (Array.isArray(schema.enum) && schema.enum.length) return schema.enum[0];
+    if (schema.type === 'object' || schema.properties) {
+      var obj = {};
+      var props = schema.properties || {};
+      Object.keys(props).forEach(function (k) {
+        var val = buildExampleFromSchema(props[k]);
+        if (val !== null && val !== undefined) obj[k] = val;
+      });
+      return obj;
+    }
+    if (schema.type === 'array') {
+      var item = buildExampleFromSchema(schema.items || { type: 'string' });
+      return item !== null ? [item] : [];
+    }
+    if (schema.type === 'boolean') return true;
+    if (schema.type === 'integer' || schema.type === 'number') return 1;
+    if (schema.format === 'uuid') return '<uuid>';
+    return '<string>';
+  }
+
+  function formatOpDetails(method, path, op, compact) {
+    var lines = [];
+    var requiresAuth = Array.isArray(op.security) && op.security.length > 0;
+    lines.push((compact ? '' : 'Endpoint: ') + method + ' ' + path);
+    if (op.summary) lines.push((compact ? '  Summary: ' : 'Summary: ') + op.summary);
+    lines.push((compact ? '  Auth: ' : 'Auth: ') + (requiresAuth ? 'Requires Authorization: Bearer <accessToken>' : 'Public (no Bearer token required)'));
+
+    if (Array.isArray(op.parameters) && op.parameters.length > 0) {
+      var pStr = op.parameters.map(function (p) {
+        var ex = p.schema && p.schema.example !== undefined ? '=' + p.schema.example : '';
+        return p.name + ' (' + p.in + (p.required ? ', required' : '') + ex + ')';
+      }).join(', ');
+      lines.push((compact ? '  Params: ' : 'Parameters: ') + pStr);
+    }
+
+    var bodySchema = op.requestBody && op.requestBody.content && op.requestBody.content['application/json'] && op.requestBody.content['application/json'].schema;
+    if (bodySchema) {
+      var exObj = buildExampleFromSchema(bodySchema);
+      if (exObj && typeof exObj === 'object') {
+        if (compact) {
+          lines.push('  Body: ' + JSON.stringify(exObj));
+        } else {
+          lines.push('Request Body (application/json):');
+          lines.push(JSON.stringify(exObj, null, 2));
+        }
+      }
+    }
+    return lines.join('\n');
+  }
+
+  function buildSingleApiPrompt(method, path) {
+    var key = method + ' ' + path;
+    var entry = opSpecMap[key];
+    var op = (entry && entry.op) || {};
+    var moduleName = (Array.isArray(op.tags) && op.tags[0]) || 'General';
+    var baseUrl = window.location.origin;
+
+    return [
+      'Implement this INFLIQ Backend API in the UI (Web & Mobile App):',
+      '',
+      'Base URL: ' + baseUrl,
+      'Module: ' + moduleName,
+      formatOpDetails(method, path, op, false),
+      '',
+      'Implementation Instructions (Web & Mobile):',
+      '1. Integrate this endpoint using the existing API client/service layer with proper TypeScript types.',
+      '2. Handle loading, empty, success, and error states (show inline field validation errors and toast/banner messages for server errors).',
+      '3. Attach Authorization: Bearer <accessToken> if required and handle 401 token refresh cleanly.',
+      '4. Match the existing INFLIQ UI design system and do not hardcode mock/dummy data.',
+    ].join('\n');
+  }
+
+  function buildSectionPrompt(rawTag) {
+    var key = rawTag.trim().toLowerCase();
+    var list = tagOpsMap[key] || [];
+    var baseUrl = window.location.origin;
+    var lines = [
+      'Implement the entire "' + rawTag + '" module in the INFLIQ UI (Web & Mobile App) using the live Production Backend APIs below:',
+      '',
+      'Base URL: ' + baseUrl,
+      'Module: ' + rawTag + ' (' + list.length + ' APIs)',
+      'Auth Header (for protected endpoints): Authorization: Bearer <accessToken>',
+      '',
+      'Endpoints to integrate:',
+    ];
+    list.forEach(function (item, idx) {
+      lines.push((idx + 1) + '. ' + formatOpDetails(item.method, item.path, item.op, true));
+    });
+    lines.push('');
+    lines.push('Implementation Instructions (Web & Mobile):');
+    lines.push('1. Wire all endpoints above into the corresponding "' + rawTag + '" screens/components using the existing API service layer.');
+    lines.push('2. Handle loading states, empty states, pagination, and clear inline/toast error handling for every API call.');
+    lines.push('3. Keep request/response contracts strictly aligned with the endpoints above and maintain feature parity across Web & Mobile.');
+    lines.push('4. Do not break existing working flows; verify every screen end-to-end against ' + baseUrl + '.');
+    return lines.join('\n');
+  }
 
   function getPendingNewCountForTag(tagKey) {
     var list = tagNewOps[tagKey] || [];
@@ -504,7 +666,6 @@ export const INFLIQ_SWAGGER_JS = `
       var path = (pathEl.getAttribute('data-path') || pathEl.textContent || '').trim();
       var opKey = method + ' ' + path;
       var isNew = Boolean(newOpKeys[opKey]);
-      if (!isNew) return;
 
       var wrap = summary.querySelector('.infliq-row-badges');
       if (!wrap) {
@@ -512,51 +673,67 @@ export const INFLIQ_SWAGGER_JS = `
         wrap.className = 'infliq-row-badges';
         wrap.addEventListener('click', function (e) { e.stopPropagation(); });
 
-        var newPill = document.createElement('span');
-        newPill.className = 'infliq-badge-new';
-        newPill.textContent = 'NEW';
+        // Copy Prompt button on EVERY individual API row
+        var promptBtn = document.createElement('button');
+        promptBtn.type = 'button';
+        promptBtn.className = 'infliq-copy-prompt-btn';
+        promptBtn.title = 'Copy UI implementation prompt for this API (Web & Mobile)';
+        var promptBtnHtml = COPY_SVG + '<span>Copy Prompt</span>';
+        promptBtn.innerHTML = promptBtnHtml;
+        promptBtn.addEventListener('click', function (e) {
+          e.stopPropagation();
+          e.preventDefault();
+          copyTextToClipboard(buildSingleApiPrompt(method, path), promptBtn, promptBtnHtml);
+        });
+        wrap.appendChild(promptBtn);
 
-        var webBtn = document.createElement('button');
-        webBtn.type = 'button';
-        webBtn.className = 'infliq-read-btn';
-        webBtn.setAttribute('data-target', 'web');
+        if (isNew) {
+          var newPill = document.createElement('span');
+          newPill.className = 'infliq-badge-new';
+          newPill.textContent = 'NEW';
 
-        var appBtn = document.createElement('button');
-        appBtn.type = 'button';
-        appBtn.className = 'infliq-read-btn';
-        appBtn.setAttribute('data-target', 'app');
+          var webBtn = document.createElement('button');
+          webBtn.type = 'button';
+          webBtn.className = 'infliq-read-btn';
+          webBtn.setAttribute('data-target', 'web');
 
-        function syncBtns() {
-          var st = apiStatuses[opKey] || { web: false, app: false };
-          webBtn.classList.toggle('done', Boolean(st.web));
-          webBtn.textContent = st.web ? '✓ Web Done' : 'Read Web';
-          appBtn.classList.toggle('done', Boolean(st.app));
-          appBtn.textContent = st.app ? '✓ App Done' : 'Read App';
-          newPill.style.display = st.web && st.app ? 'none' : 'inline-flex';
+          var appBtn = document.createElement('button');
+          appBtn.type = 'button';
+          appBtn.className = 'infliq-read-btn';
+          appBtn.setAttribute('data-target', 'app');
+
+          function syncBtns() {
+            var st = apiStatuses[opKey] || { web: false, app: false };
+            webBtn.classList.toggle('done', Boolean(st.web));
+            webBtn.textContent = st.web ? '✓ Web Done' : 'Read Web';
+            appBtn.classList.toggle('done', Boolean(st.app));
+            appBtn.textContent = st.app ? '✓ App Done' : 'Read App';
+            newPill.style.display = st.web && st.app ? 'none' : 'inline-flex';
+          }
+
+          webBtn.addEventListener('click', function (e) {
+            e.stopPropagation();
+            e.preventDefault();
+            var cur = Boolean((apiStatuses[opKey] || {}).web);
+            saveApiStatus(opKey, 'web', !cur);
+            syncBtns();
+            refreshNewCountBadges();
+          });
+
+          appBtn.addEventListener('click', function (e) {
+            e.stopPropagation();
+            e.preventDefault();
+            var cur = Boolean((apiStatuses[opKey] || {}).app);
+            saveApiStatus(opKey, 'app', !cur);
+            syncBtns();
+            refreshNewCountBadges();
+          });
+
+          wrap.appendChild(newPill);
+          wrap.appendChild(webBtn);
+          wrap.appendChild(appBtn);
+          syncBtns();
         }
-
-        webBtn.addEventListener('click', function (e) {
-          e.stopPropagation();
-          e.preventDefault();
-          var cur = Boolean((apiStatuses[opKey] || {}).web);
-          saveApiStatus(opKey, 'web', !cur);
-          syncBtns();
-          refreshNewCountBadges();
-        });
-
-        appBtn.addEventListener('click', function (e) {
-          e.stopPropagation();
-          e.preventDefault();
-          var cur = Boolean((apiStatuses[opKey] || {}).app);
-          saveApiStatus(opKey, 'app', !cur);
-          syncBtns();
-          refreshNewCountBadges();
-        });
-
-        wrap.appendChild(newPill);
-        wrap.appendChild(webBtn);
-        wrap.appendChild(appBtn);
-        syncBtns();
 
         var arrow = summary.querySelector('.opblock-control-arrow');
         if (arrow) summary.insertBefore(wrap, arrow);
@@ -590,7 +767,28 @@ export const INFLIQ_SWAGGER_JS = `
       var rawTag = (tagBtn.getAttribute('data-tag') || '').trim();
       var key = rawTag.toLowerCase();
 
-      // 1. Inject API count pill on each service card
+      // 1. Inject Copy Prompt button + API count pill on each service card
+      if (!tagBtn.querySelector('.infliq-section-prompt-btn') && tagOpsMap[key] && tagOpsMap[key].length > 0) {
+        var secPromptBtn = document.createElement('button');
+        secPromptBtn.type = 'button';
+        secPromptBtn.className = 'infliq-copy-prompt-btn infliq-section-prompt-btn';
+        secPromptBtn.title = 'Copy UI implementation prompt for the entire ' + rawTag + ' section (Web & Mobile)';
+        var secBtnHtml = COPY_SVG + '<span>Copy Prompt</span>';
+        secPromptBtn.innerHTML = secBtnHtml;
+        secPromptBtn.addEventListener('click', function (e) {
+          e.stopPropagation();
+          e.preventDefault();
+          copyTextToClipboard(buildSectionPrompt(rawTag), secPromptBtn, secBtnHtml);
+        });
+        var newElRef = tagBtn.querySelector('.infliq-module-new-count');
+        var countElRef = tagBtn.querySelector('.infliq-module-count');
+        var arrowBtnRef = tagBtn.querySelector('button.expand-operation');
+        if (newElRef) tagBtn.insertBefore(secPromptBtn, newElRef);
+        else if (countElRef) tagBtn.insertBefore(secPromptBtn, countElRef);
+        else if (arrowBtnRef) tagBtn.insertBefore(secPromptBtn, arrowBtnRef);
+        else tagBtn.appendChild(secPromptBtn);
+      }
+
       var badge = tagBtn.querySelector('.infliq-module-count');
       if (!badge && typeof tagCounts[key] === 'number') {
         badge = document.createElement('span');
@@ -721,6 +919,8 @@ export const INFLIQ_SWAGGER_JS = `
         cachedSpec = spec;
         tagCounts = {};
         tagNewOps = {};
+        tagOpsMap = {};
+        opSpecMap = {};
         newOpKeys = {};
         totalApis = 0;
         Object.keys(spec.paths || {}).forEach(function (p) {
@@ -728,7 +928,9 @@ export const INFLIQ_SWAGGER_JS = `
           Object.keys(methods).forEach(function (m) {
             totalApis++;
             var op = methods[m] || {};
-            var opKey = m.toUpperCase() + ' ' + p;
+            var upperM = m.toUpperCase();
+            var opKey = upperM + ' ' + p;
+            opSpecMap[opKey] = { method: upperM, path: p, op: op };
             var tags = Array.isArray(op.tags) && op.tags.length ? op.tags : ['System'];
             if (op['x-new']) {
               newOpKeys[opKey] = true;
@@ -741,6 +943,8 @@ export const INFLIQ_SWAGGER_JS = `
             tags.forEach(function (t) {
               var k = String(t).trim().toLowerCase();
               tagCounts[k] = (tagCounts[k] || 0) + 1;
+              if (!tagOpsMap[k]) tagOpsMap[k] = [];
+              tagOpsMap[k].push({ method: upperM, path: p, op: op });
             });
           });
         });
