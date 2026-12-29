@@ -4,7 +4,33 @@ import { db } from '../config';
 const ALLOWED_IMAGE_MIMES = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/heic', 'image/heif']);
 const ALLOWED_VIDEO_MIMES = new Set(['video/mp4', 'video/quicktime', 'video/webm']);
 const MAX_IMAGE_BYTES = 25 * 1024 * 1024; // 25 MB
-const MAX_VIDEO_BYTES = 500 * 1024 * 1024; // 500 MB
+const MAX_VIDEO_BYTES = 500 * 1024 * 1024; // 500 MB (single-PUT)
+const MAX_LONG_VIDEO_BYTES = 4 * 1024 * 1024 * 1024; // 4 GB (Vision multipart upload: 30m - 4h videos)
+const MIN_PART_BYTES = 5 * 1024 * 1024; // 5 MB (S3 multipart minimum)
+const DEFAULT_PART_BYTES = 10 * 1024 * 1024; // 10 MB
+
+export const multipartInitSchema = z
+  .object({
+    mimeType: z.string().min(3).max(100),
+    sizeBytes: z.number().int().positive().max(MAX_LONG_VIDEO_BYTES),
+    partSizeBytes: z.number().int().min(MIN_PART_BYTES).max(100 * 1024 * 1024).default(DEFAULT_PART_BYTES),
+  })
+  .refine((v) => ALLOWED_VIDEO_MIMES.has(v.mimeType.trim().toLowerCase()), {
+    message: 'Unsupported video MIME type (allowed: video/mp4, video/quicktime, video/webm)',
+    path: ['mimeType'],
+  });
+
+export const multipartCompleteSchema = z.object({
+  parts: z
+    .array(
+      z.object({
+        partNumber: z.number().int().min(1).max(10000),
+        eTag: z.string().min(1).max(200),
+      })
+    )
+    .min(1)
+    .max(10000),
+});
 
 export const presignSchema = z
   .object({
@@ -41,6 +67,7 @@ export const MediaModel = {
     size_bytes: number;
     s3_key: string;
     cdn_url: string;
+    upload_id?: string | null;
   }) {
     const [asset] = await db('media_assets')
       .insert({ ...data, status: 'pending_upload' })

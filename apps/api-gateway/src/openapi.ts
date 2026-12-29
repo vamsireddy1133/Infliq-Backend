@@ -483,6 +483,154 @@ export const openApiSpec = {
     '/api/posts/scheduled/{id}': { delete: { tags: ['Posts, Stories & Media'], 'x-new': true, summary: 'Cancel/delete a scheduled post', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Deleted' } } } },
     '/api/media/audio-tracks': { get: { tags: ['Posts, Stories & Media'], 'x-new': true, summary: 'Browse/search audio & music track catalog', responses: { '200': { description: 'OK' } } } },
     '/api/media/audio-tracks/trending': { get: { tags: ['Posts, Stories & Media'], 'x-new': true, summary: 'List trending audio tracks for Reels/Stories', responses: { '200': { description: 'OK' } } } },
+    '/api/media/multipart/init': {
+      post: {
+        tags: ['Posts, Stories & Media'],
+        'x-new': true,
+        summary: 'Initialize chunked S3 multipart upload for long Vision videos (up to 4 GB / 30m-4h)',
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['mimeType', 'sizeBytes'],
+                properties: {
+                  mimeType: { type: 'string', example: 'video/mp4' },
+                  sizeBytes: { type: 'integer', example: 1500000000 },
+                  partSizeBytes: { type: 'integer', example: 10485760 },
+                },
+              },
+            },
+          },
+        },
+        responses: { '201': { description: 'Initialized (returns mediaId, uploadId, totalParts & presigned partUrls)' } },
+      },
+    },
+    '/api/media/multipart/{mediaId}/part-url': {
+      post: {
+        tags: ['Posts, Stories & Media'],
+        'x-new': true,
+        summary: 'Get/refresh presigned S3 upload URL for a specific chunk partNumber (1..10000)',
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: { 'application/json': { schema: { type: 'object', required: ['partNumber'], properties: { partNumber: { type: 'integer', example: 51 } } } } },
+        },
+        responses: { '200': { description: 'OK' } },
+      },
+    },
+    '/api/media/multipart/{mediaId}/complete': {
+      post: {
+        tags: ['Posts, Stories & Media'],
+        'x-new': true,
+        summary: 'Finalize multipart S3 upload & start HLS transcoding worker',
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['parts'],
+                properties: {
+                  parts: {
+                    type: 'array',
+                    items: {
+                      type: 'object',
+                      properties: { partNumber: { type: 'integer', example: 1 }, eTag: { type: 'string', example: '"etag-from-s3"' } },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+        responses: { '200': { description: 'Processing started' } },
+      },
+    },
+    '/api/media/multipart/{mediaId}/abort': {
+      post: { tags: ['Posts, Stories & Media'], 'x-new': true, summary: 'Abort an in-progress multipart video upload and clean up S3 parts', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Aborted' } } },
+    },
+    '/api/vision': {
+      post: {
+        tags: ['Posts, Stories & Media'],
+        'x-new': true,
+        summary: 'Publish a long-form Vision video (30m - 4h, supports chapters & custom thumbnail)',
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['title', 'mediaId'],
+                properties: {
+                  title: { type: 'string', example: 'Full 30-Min Documentary' },
+                  description: { type: 'string', example: 'Behind the scenes #vision' },
+                  mediaId: { type: 'string', format: 'uuid' },
+                  thumbnailMediaId: { type: 'string', format: 'uuid' },
+                  category: { type: 'string', example: 'Documentary' },
+                  durationSeconds: { type: 'integer', example: 1800 },
+                  chapters: {
+                    type: 'array',
+                    items: {
+                      type: 'object',
+                      properties: { title: { type: 'string', example: 'Intro' }, startSeconds: { type: 'integer', example: 0 } },
+                    },
+                  },
+                  visibility: { type: 'string', enum: ['public', 'followers', 'private'], example: 'public' },
+                },
+              },
+            },
+          },
+        },
+        responses: { '201': { description: 'Published' } },
+      },
+      get: {
+        tags: ['Posts, Stories & Media'],
+        'x-new': true,
+        summary: 'List Vision long videos (?category=&hashtag=&authorId=&q=&sort=newest|most_viewed&limit=20&offset=0)',
+        parameters: [
+          { name: 'category', in: 'query', schema: { type: 'string' } },
+          { name: 'hashtag', in: 'query', schema: { type: 'string' } },
+          { name: 'q', in: 'query', schema: { type: 'string' } },
+          { name: 'sort', in: 'query', schema: { type: 'string', enum: ['newest', 'most_viewed'] } },
+        ],
+        responses: { '200': { description: 'OK' } },
+      },
+    },
+    '/api/vision/continue-watching': {
+      get: { tags: ['Posts, Stories & Media'], 'x-new': true, summary: 'List authenticated user in-progress Vision videos with resume timestamps', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
+    },
+    '/api/vision/{id}': {
+      get: { tags: ['Posts, Stories & Media'], 'x-new': true, summary: 'View single Vision long video (HLS/CDN playback URLs, chapters, watchProgress & relatedVideos)', responses: { '200': { description: 'OK' } } },
+    },
+    '/api/vision/{id}/progress': {
+      post: {
+        tags: ['Posts, Stories & Media'],
+        'x-new': true,
+        summary: 'Save viewer playback resume timestamp & record unique view (>=5s watched)',
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['positionSeconds'],
+                properties: {
+                  positionSeconds: { type: 'integer', example: 420 },
+                  durationSeconds: { type: 'integer', example: 1800 },
+                },
+              },
+            },
+          },
+        },
+        responses: { '200': { description: 'Saved' } },
+      },
+    },
     '/api/events': {
       get: { tags: ['Feeds'], 'x-new': true, summary: 'Discover events (filter by ?city=&category=&q=&fromDate=)', responses: { '200': { description: 'OK' } } },
       post: { tags: ['Feeds'], 'x-new': true, summary: 'Create an event', security: [{ bearerAuth: [] }], responses: { '201': { description: 'Created' } } },

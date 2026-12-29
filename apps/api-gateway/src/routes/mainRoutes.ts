@@ -215,6 +215,7 @@ mountProxy('/api/support', serviceTargets.auth);
 mountProxy('/api/social', serviceTargets.social);
 mountProxy('/api/posts', serviceTargets.posts);
 mountProxy('/api/media', serviceTargets.posts);
+mountProxy('/api/vision', serviceTargets.posts);
 mountProxy('/api/events', serviceTargets.posts);
 mountProxy('/api/hashtags', serviceTargets.posts);
 mountProxy('/api/analytics', serviceTargets.posts);
