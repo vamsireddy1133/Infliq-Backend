@@ -222,6 +222,7 @@ mountProxy('/api/debates', serviceTargets.posts);
 mountProxy('/api/feed', serviceTargets.feed);
 mountProxy('/api/engagement', serviceTargets.engagement);
 mountProxy('/api/admin', serviceTargets.admin);
+mountProxy('/api/content', serviceTargets.admin);
 mountProxy('/api/payments', serviceTargets.payments);
 mountProxy('/api/notifications', serviceTargets.notifications);
 

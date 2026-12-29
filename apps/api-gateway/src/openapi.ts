@@ -697,6 +697,114 @@ export const openApiSpec = {
     },
     '/api/admin/audit-logs': { get: { tags: ['Admin'], summary: 'Immutable admin audit logs', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
 
+    // Admin Settings CMS CRUD (Privacy Policy, Terms of Use, Community Guidelines, FAQs, Help Topics, About INFLIQ)
+    '/api/admin/content/policies': {
+      get: { tags: ['Admin'], 'x-new': true, summary: 'List all legal & policy documents (Privacy Policy, Terms of Use, Community Guidelines, Cookies, Licenses)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
+      post: {
+        tags: ['Admin'],
+        'x-new': true,
+        summary: 'Create a new legal/policy document',
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['slug', 'title', 'content'],
+                properties: {
+                  slug: { type: 'string', example: 'refund-policy' },
+                  title: { type: 'string', example: 'Refund Policy' },
+                  subtitle: { type: 'string', example: 'How refunds are processed' },
+                  content: { type: 'string', example: 'Full policy text...' },
+                  version: { type: 'string', example: '1.0' },
+                  isPublished: { type: 'boolean', example: true },
+                },
+              },
+            },
+          },
+        },
+        responses: { '201': { description: 'Created' } },
+      },
+    },
+    '/api/admin/content/policies/{slug}': {
+      get: { tags: ['Admin'], 'x-new': true, summary: 'Get a single legal/policy document by slug (e.g. privacy-policy, terms-of-use)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
+      patch: { tags: ['Admin'], 'x-new': true, summary: 'Update legal/policy document title, content, version, or publish status', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Updated' } } },
+      delete: { tags: ['Admin'], 'x-new': true, summary: 'Delete a legal/policy document by slug', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Deleted' } } },
+    },
+    '/api/admin/content/faqs': {
+      get: { tags: ['Admin'], 'x-new': true, summary: 'List all Settings FAQ items (Admin CRUD)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
+      post: {
+        tags: ['Admin'],
+        'x-new': true,
+        summary: 'Create a new FAQ item',
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['question', 'answer'],
+                properties: {
+                  question: { type: 'string', example: 'How do I verify my account?' },
+                  category: { type: 'string', example: 'Verification' },
+                  answer: { type: 'string', example: 'Open Settings -> Verified and submit your ID proof.' },
+                  sortOrder: { type: 'integer', example: 6 },
+                  isPublished: { type: 'boolean', example: true },
+                },
+              },
+            },
+          },
+        },
+        responses: { '201': { description: 'Created' } },
+      },
+    },
+    '/api/admin/content/faqs/{id}': {
+      patch: { tags: ['Admin'], 'x-new': true, summary: 'Update an FAQ item', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Updated' } } },
+      delete: { tags: ['Admin'], 'x-new': true, summary: 'Delete an FAQ item', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Deleted' } } },
+    },
+    '/api/admin/content/help-topics': {
+      get: { tags: ['Admin'], 'x-new': true, summary: 'List all Help Center support topics (Admin CRUD)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
+      post: { tags: ['Admin'], 'x-new': true, summary: 'Create a new Help Center topic', security: [{ bearerAuth: [] }], responses: { '201': { description: 'Created' } } },
+    },
+    '/api/admin/content/help-topics/{id}': {
+      patch: { tags: ['Admin'], 'x-new': true, summary: 'Update a Help Center topic by id or slug', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Updated' } } },
+      delete: { tags: ['Admin'], 'x-new': true, summary: 'Delete a Help Center topic by id or slug', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Deleted' } } },
+    },
+    '/api/admin/content/about': {
+      get: { tags: ['Admin'], 'x-new': true, summary: 'Get About INFLIQ banner, versions & support info', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
+      patch: { tags: ['Admin'], 'x-new': true, summary: 'Update About INFLIQ headline, description, supportEmail, webVersion & mobileVersion', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Updated' } } },
+    },
+
+    // Public Settings View APIs (Mobile App & Web /settings)
+    '/api/content/settings': { get: { tags: ['Profile & Settings'], 'x-new': true, summary: 'Public bundle for /settings (About INFLIQ, Policies, FAQs & Help Topics in 1 call)', responses: { '200': { description: 'OK' } } } },
+    '/api/content/policies': { get: { tags: ['Profile & Settings'], 'x-new': true, summary: 'Public list of published legal policies (Privacy Policy, Terms of Use, Community Guidelines, Cookies, Licenses)', responses: { '200': { description: 'OK' } } } },
+    '/api/content/policies/{slug}': { get: { tags: ['Profile & Settings'], 'x-new': true, summary: 'Public view single policy by slug (e.g. privacy-policy, terms-of-use, community-guidelines)', responses: { '200': { description: 'OK' } } } },
+    '/api/content/faqs': {
+      get: {
+        tags: ['Profile & Settings'],
+        'x-new': true,
+        summary: 'Public list of published FAQs (?q=search&category=)',
+        parameters: [
+          { name: 'q', in: 'query', schema: { type: 'string' } },
+          { name: 'category', in: 'query', schema: { type: 'string' } },
+        ],
+        responses: { '200': { description: 'OK' } },
+      },
+    },
+    '/api/content/help-topics': {
+      get: {
+        tags: ['Profile & Settings'],
+        'x-new': true,
+        summary: 'Public list of published Help Center topics (?q=search)',
+        parameters: [{ name: 'q', in: 'query', schema: { type: 'string' } }],
+        responses: { '200': { description: 'OK' } },
+      },
+    },
+    '/api/content/help-topics/{slug}': { get: { tags: ['Profile & Settings'], 'x-new': true, summary: 'Public view single Help Center topic by slug', responses: { '200': { description: 'OK' } } } },
+    '/api/content/about': { get: { tags: ['Profile & Settings'], 'x-new': true, summary: 'Public view About INFLIQ info + published policies list', responses: { '200': { description: 'OK' } } } },
+
     // Payment Service (Service #8 — Easebuzz)
     '/api/payments/orders': {
       post: { tags: ['Payments'], summary: 'Initiate idempotent Easebuzz payment (returns accessKey & paymentUrl)', security: [{ bearerAuth: [] }], responses: { '201': { description: 'Created' } } },

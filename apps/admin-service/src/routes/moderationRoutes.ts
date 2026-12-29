@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { adminConsoleController } from '../controllers/adminConsoleController';
 import { mainController } from '../controllers/mainController';
+import { settingsContentController } from '../controllers/settingsContentController';
 import { requireAdmin } from '../middlewares';
 
 const router = Router();
@@ -50,5 +51,25 @@ router.patch('/billing/invoices/:id/status', requireAdmin, adminConsoleControlle
 router.get('/settings/feature-flags', requireAdmin, adminConsoleController.listFeatureFlags);
 router.patch('/settings/feature-flags', requireAdmin, adminConsoleController.updateFeatureFlag);
 router.get('/audit-logs', requireAdmin, mainController.moderation.listAuditLogs);
+
+// Settings CMS Content Management (Privacy Policy, Terms of Use, Community Guidelines, FAQs, Help Topics, About INFLIQ)
+router.get('/content/policies', requireAdmin, settingsContentController.listPoliciesAdmin);
+router.get('/content/policies/:slug', requireAdmin, settingsContentController.getPolicyAdmin);
+router.post('/content/policies', requireAdmin, settingsContentController.createPolicy);
+router.patch('/content/policies/:slug', requireAdmin, settingsContentController.updatePolicy);
+router.delete('/content/policies/:slug', requireAdmin, settingsContentController.deletePolicy);
+
+router.get('/content/faqs', requireAdmin, settingsContentController.listFaqsAdmin);
+router.post('/content/faqs', requireAdmin, settingsContentController.createFaq);
+router.patch('/content/faqs/:id', requireAdmin, settingsContentController.updateFaq);
+router.delete('/content/faqs/:id', requireAdmin, settingsContentController.deleteFaq);
+
+router.get('/content/help-topics', requireAdmin, settingsContentController.listHelpTopicsAdmin);
+router.post('/content/help-topics', requireAdmin, settingsContentController.createHelpTopic);
+router.patch('/content/help-topics/:id', requireAdmin, settingsContentController.updateHelpTopic);
+router.delete('/content/help-topics/:id', requireAdmin, settingsContentController.deleteHelpTopic);
+
+router.get('/content/about', requireAdmin, settingsContentController.getAboutAdmin);
+router.patch('/content/about', requireAdmin, settingsContentController.updateAbout);
 
 export default router;
