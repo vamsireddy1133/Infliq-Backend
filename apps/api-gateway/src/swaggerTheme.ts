@@ -798,16 +798,12 @@ export const INFLIQ_SWAGGER_JS = `
       });
     }
 
-    // Debounced MutationObserver (disconnects during self-mutations so it can never loop)
-    domObserver = new MutationObserver(function () {
-      if (isDecorating) return;
-      if (decorateTimer) clearTimeout(decorateTimer);
-      decorateTimer = setTimeout(function () {
-        decorateTimer = null;
-        decorateModuleCards();
-      }, 40);
+    // Lightweight event-driven decoration (zero MutationObserver loop risk)
+    root.addEventListener('click', function () {
+      setTimeout(decorateModuleCards, 80);
     });
-    domObserver.observe(root, { childList: true, subtree: true });
+    setTimeout(decorateModuleCards, 500);
+    setTimeout(decorateModuleCards, 1500);
 
     function runGlobalSearch() {
       var q = (input.value || '').trim().toLowerCase();

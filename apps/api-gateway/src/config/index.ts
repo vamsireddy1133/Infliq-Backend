@@ -4,19 +4,19 @@ dotenv.config({ path: path.resolve(__dirname, '../../../../.env') });
 
 import { createLogger, createRedisClient } from '@infliq/shared';
 
-const DEFAULT_PROD_ORIGINS = [
-  'https://infliq-live.vercel.app',
-  'https://16.112.220.169.sslip.io',
-  'http://localhost:3000',
-  'http://localhost:5173',
+const DEFAULT_PROD_ORIGIN_PATTERNS = [
+  /^https:\/\/infliq-live(?:-[a-z0-9-]+)?\.vercel\.app$/i,
+  /^https:\/\/16\.112\.220\.169\.sslip\.io$/i,
+  /^http:\/\/localhost:\d+$/i,
+  /^http:\/\/127\.0\.0\.1:\d+$/i,
 ];
 
 export const logger = createLogger('api-gateway');
 export const PORT = Number(process.env.PORT || 3000);
-export const ALLOWED_ORIGINS: string[] | boolean = process.env.ALLOWED_ORIGINS?.trim()
+export const ALLOWED_ORIGINS: (string | RegExp)[] | boolean = process.env.ALLOWED_ORIGINS?.trim()
   ? process.env.ALLOWED_ORIGINS.split(',').map((o) => o.trim()).filter(Boolean)
   : process.env.NODE_ENV === 'production'
-    ? DEFAULT_PROD_ORIGINS
+    ? DEFAULT_PROD_ORIGIN_PATTERNS
     : true;
 
 export const RATE_LIMIT_PER_MIN = Number(process.env.RATE_LIMIT_PER_MIN || 300);

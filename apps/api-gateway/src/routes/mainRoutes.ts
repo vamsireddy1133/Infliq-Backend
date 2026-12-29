@@ -8,11 +8,15 @@ import { INFLIQ_LOGO_SVG, INFLIQ_SWAGGER_CSS, INFLIQ_SWAGGER_JS } from '../swagg
 
 const mainRoutes = Router();
 
-mainRoutes.get('/docs/openapi.json', (_req, res) => res.json(openApiSpec));
+mainRoutes.get('/docs/openapi.json', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.json(openApiSpec);
+});
 mainRoutes.get('/docs/infliq-logo.svg', (_req, res) => {
   res.type('image/svg+xml').send(INFLIQ_LOGO_SVG);
 });
 mainRoutes.get('/docs/infliq-search.js', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   res.type('application/javascript').send(INFLIQ_SWAGGER_JS);
 });
 
@@ -60,7 +64,7 @@ mainRoutes.use(
     customSiteTitle: 'INFLIQ API Docs',
     customfavIcon: '/docs/infliq-logo.svg',
     customCss: INFLIQ_SWAGGER_CSS,
-    customJs: '/docs/infliq-search.js',
+    customJs: '/docs/infliq-search.js?v=3',
     swaggerOptions: {
       docExpansion: 'none',
       persistAuthorization: true,
