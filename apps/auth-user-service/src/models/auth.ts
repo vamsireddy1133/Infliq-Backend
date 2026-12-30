@@ -202,7 +202,6 @@ export const AuthModel = {
   async countByEmail(email: string, excludeUserId?: string): Promise<number> {
     const row = await db('users')
       .whereRaw('LOWER(email) = LOWER(?)', [email.trim()])
-      .andWhere({ email_verified: true })
       .modify((qb) => {
         if (excludeUserId) qb.andWhereNot({ id: excludeUserId });
       })
@@ -250,9 +249,7 @@ export const AuthModel = {
 
     return db('users')
       .whereRaw('LOWER(username) = LOWER(?)', [trimmed])
-      .orWhere((qb) => {
-        qb.whereRaw('LOWER(email) = LOWER(?)', [trimmed]).andWhere({ email_verified: true });
-      })
+      .orWhereRaw('LOWER(email) = LOWER(?)', [trimmed])
       .orWhere('phone', trimmed)
       .modify((qb) => {
         if (normPhone && normPhone !== trimmed) qb.orWhere('phone', normPhone);
@@ -270,7 +267,7 @@ export const AuthModel = {
     return db('users')
       .where((qb) => {
         if (trimmed.includes('@')) {
-          qb.whereRaw('LOWER(email) = LOWER(?)', [trimmed]).andWhere({ email_verified: true });
+          qb.whereRaw('LOWER(email) = LOWER(?)', [trimmed]);
         } else if (maybePhone) {
           qb.where((pq) => {
             pq.orWhere('phone', trimmed);
@@ -300,12 +297,11 @@ export const AuthModel = {
   }) {
     return db.transaction(async (trx) => {
       // Advisory transaction locks serialize concurrent signups for the same email/phone
-      if (data.email && data.email_verified) {
+      if (data.email) {
         const emailKey = `email:${data.email.toLowerCase()}`;
         await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [emailKey]);
         const row = await trx('users')
           .whereRaw('LOWER(email) = LOWER(?)', [data.email])
-          .andWhere({ email_verified: true })
           .count('* as cnt')
           .first();
         if (Number(row?.cnt || 0) >= MAX_ACCOUNTS_PER_CONTACT) {

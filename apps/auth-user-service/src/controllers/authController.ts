@@ -357,12 +357,9 @@ export const authController = {
         }
         savedPhone = fbPhone;
         phoneVerified = true;
-        // Only persist Firebase email when email_verified === true in the token
-        savedEmail = fb.email && fb.emailVerified ? fb.email.trim().toLowerCase() : null;
-        emailVerified = Boolean(savedEmail);
-        if (normalizedEmail && !savedEmail) {
-          emailVerificationRequired = true;
-        }
+        // Keep submitted email on registration even when not verified via email OTP
+        savedEmail = normalizedEmail || (fb.email ? fb.email.trim().toLowerCase() : null);
+        emailVerified = Boolean(fb.email && fb.emailVerified && savedEmail === fb.email.trim().toLowerCase());
       }
 
       if (savedPhone && phoneVerified) {
@@ -419,7 +416,7 @@ export const authController = {
       const meta = getClientMeta(req, data);
       const issued = await issueSessionAndTokens(user, true, meta);
 
-      if (savedEmail && emailVerified) {
+      if (savedEmail) {
         void sendWelcomeEmail(savedEmail, String(user.name || normalizedUsername), normalizedUsername).catch((err) =>
           logger.warn('Failed to send welcome email on register', {
             userId: user.id,
@@ -903,9 +900,11 @@ export const authController = {
         }
 
         const validatedUsername = usernameValidator.parse(requestedUsername).toLowerCase();
-        // Only save email if Firebase token explicitly marks email_verified === true
-        const validatedEmail = email && fbEmailVerified ? z.string().email().parse(email.trim().toLowerCase()) : null;
-        const emailVerificationRequired = Boolean(req.body?.email && !validatedEmail);
+        // Keep submitted email on mobile signup even when not yet verified via email OTP
+        const rawEmail = req.body?.email ? String(req.body.email).trim().toLowerCase() : email?.trim().toLowerCase();
+        const validatedEmail = rawEmail ? z.string().email().parse(rawEmail) : null;
+        const emailVerificationRequired = false;
+        const isFbVerifiedEmail = Boolean(email && fbEmailVerified && validatedEmail === email.trim().toLowerCase());
 
         const usernameTaken = await AuthModel.findByUsername(validatedUsername);
         if (usernameTaken) {
@@ -933,7 +932,7 @@ export const authController = {
           password_hash: passwordHash,
           name: req.body?.name ? String(req.body.name).trim().slice(0, 120) : validatedUsername,
           phone_verified: true,
-          email_verified: Boolean(validatedEmail),
+          email_verified: isFbVerifiedEmail,
         });
 
         const issued = await issueSessionAndTokens(newUser, true, meta);
