@@ -686,16 +686,34 @@ export const adminConsoleController = {
   // ===== BILLING: PLANS & INVOICES =====
   async listSubscriptionPlans(_req: Request, res: Response, next: NextFunction) {
     try {
-      const plans = await db('admin_subscription_plans').orderBy('price_monthly', 'asc');
-      const totalActiveSubscribers = plans.reduce((s: number, p: Record<string, unknown>) => s + Number(p.subscribers_count || 0), 0);
-      const combinedMrr = plans.reduce(
-        (s: number, p: Record<string, unknown>) => s + Number(p.price_monthly || 0) * Number(p.subscribers_count || 0),
-        0
-      );
+      const [plans, paidSum, paidCount, totalInvoicesCount, usersData] = await Promise.all([
+        db('admin_subscription_plans').orderBy('price_monthly', 'asc'),
+        db('admin_invoices').where({ status: 'paid' }).sum('amount_cents as total').first(),
+        db('admin_invoices').where({ status: 'paid' }).count('* as cnt').first(),
+        db('admin_invoices').count('* as cnt').first(),
+        safeInternal<{ total?: number; users?: Array<Record<string, unknown>> }>(
+          `${AUTH_SERVICE_URL}/internal/users?limit=200`,
+          { users: [] }
+        ),
+      ]);
+      const activeUsers = (usersData.users || []).filter(
+        (u) => String(u.account_status || 'active') === 'active'
+      ).length;
+      const combinedMrr = Math.round(Number((paidSum as { total?: string | number } | undefined)?.total || 0) / 100);
+      const paidCnt = Number((paidCount as { cnt?: string | number } | undefined)?.cnt || 0);
+      const allCnt = Number((totalInvoicesCount as { cnt?: string | number } | undefined)?.cnt || 0);
+      const renewalRate = allCnt > 0 ? Number(((paidCnt / allCnt) * 100).toFixed(1)) : 0;
+
+      const formattedPlans = (plans as Array<Record<string, unknown>>).map((p) => ({
+        ...p,
+        priceMonthly: Number(p.price_monthly || 0),
+        isPopular: Boolean(p.is_popular),
+        subscribersCount: p.slug === 'starter' ? activeUsers : 0,
+      }));
       res.json({
         success: true,
-        summary: { totalActiveSubscribers, combinedMrr, renewalRate: 98.4 },
-        plans,
+        summary: { totalActiveSubscribers: activeUsers, combinedMrr, renewalRate },
+        plans: formattedPlans,
       });
     } catch (err) {
       next(err);
@@ -738,7 +756,17 @@ export const adminConsoleController = {
       const status = req.query.status ? String(req.query.status).toLowerCase() : 'all';
       const query = db('admin_invoices').orderBy('issued_at', 'desc').limit(100);
       if (status !== 'all') query.where({ status });
-      const invoices = await query;
+      const rows = (await query) as Array<Record<string, unknown>>;
+      const invoices = rows.map((inv) => ({
+        ...inv,
+        invoiceCode: inv.invoice_code,
+        customerName: inv.customer_name,
+        customerEmail: inv.customer_email,
+        planName: inv.plan_name,
+        amountCents: Number(inv.amount_cents || 0),
+        amount: Number((Number(inv.amount_cents || 0) / 100).toFixed(2)),
+        issuedAt: inv.issued_at,
+      }));
       res.json({ success: true, invoices });
     } catch (err) {
       next(err);
