@@ -83,6 +83,9 @@ async function hydratePosts(
       // Redact author_id on anonymous Ghost Notes for non-owners
       author_id: isAnon && !isOwner ? null : p.author_id,
       author: isAnon ? null : summaries.get(String(p.author_id)) || null,
+      hideLikeCount: Boolean(p.hide_like_count),
+      hideShareCount: Boolean(p.hide_share_count),
+      commentsDisabled: Boolean(p.comments_disabled),
     };
   });
 }
@@ -182,6 +185,9 @@ export const postController = {
         expires_at: expiresAt,
         duration_seconds: input.durationSeconds ?? null,
         visibility: input.visibility,
+        hide_like_count: input.hideLikeCount,
+        hide_share_count: input.hideShareCount,
+        comments_disabled: input.commentsDisabled,
       });
 
       // Never fan out stories, anonymous ghost notes, or private posts into followers' Home feeds
@@ -436,6 +442,9 @@ export const postController = {
       if (patch.location !== undefined) fields.location = patch.location;
       if (patch.visibility !== undefined) fields.visibility = patch.visibility;
       if (patch.isArchived !== undefined) fields.is_archived = patch.isArchived;
+      if (patch.hideLikeCount !== undefined) fields.hide_like_count = patch.hideLikeCount;
+      if (patch.hideShareCount !== undefined) fields.hide_share_count = patch.hideShareCount;
+      if (patch.commentsDisabled !== undefined) fields.comments_disabled = patch.commentsDisabled;
 
       const updated = await PostModel.updateByAuthor(postId, req.user!.sub, fields);
       if (!updated) throw new HttpError(404, 'Post not found', 'NOT_FOUND');

@@ -953,7 +953,35 @@ export const openApiSpec = {
     '/api/posts/archived': { get: { tags: ['Posts, Stories & Media'], summary: 'List archived posts (Tools -> Saved & archived)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
     '/api/posts/{id}': {
       get: { tags: ['Posts, Stories & Media'], summary: 'Get post detail with media, author & taggedUsers', responses: { '200': { description: 'OK' } } },
-      patch: { tags: ['Posts, Stories & Media'], summary: 'Edit post or toggle archive', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
+      patch: {
+        tags: ['Posts, Stories & Media'],
+        summary: 'Edit post, toggle archive, or update engagement controls (hideLikeCount, hideShareCount, commentsDisabled)',
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                properties: {
+                  title: { type: 'string', maxLength: 200 },
+                  caption: { type: 'string', maxLength: 2200 },
+                  category: { type: 'string', maxLength: 60 },
+                  hashtags: { type: 'array', items: { type: 'string' } },
+                  taggedUserIds: { type: 'array', items: { type: 'string', format: 'uuid' } },
+                  location: { type: 'string', maxLength: 140 },
+                  visibility: { type: 'string', enum: ['public', 'followers', 'private'] },
+                  isArchived: { type: 'boolean' },
+                  hideLikeCount: { type: 'boolean', example: false },
+                  hideShareCount: { type: 'boolean', example: false },
+                  commentsDisabled: { type: 'boolean', example: false },
+                },
+              },
+            },
+          },
+        },
+        responses: { '200': { description: 'OK' } },
+      },
       delete: { tags: ['Posts, Stories & Media'], summary: 'Soft delete post', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
     },
     '/api/posts/{id}/view': { post: { tags: ['Posts, Stories & Media'], summary: 'Record unique view (Stories/Vision/Shorts/Posts) & return viewsCount + viewersCount', responses: { '200': { description: 'OK' } } } },

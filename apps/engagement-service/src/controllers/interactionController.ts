@@ -13,7 +13,7 @@ const SOCIAL_SERVICE_URL = (process.env.SOCIAL_SERVICE_URL || 'http://social-gra
 
 async function resolvePostMeta(
   postId: string
-): Promise<{ id: string; author_id: string; type?: string; expires_at?: string | null } | null> {
+): Promise<{ id: string; author_id: string; type?: string; expires_at?: string | null; comments_disabled?: boolean } | null> {
   try {
     const res = await fetch(`${POSTS_SERVICE_URL}/internal/posts/batch`, {
       method: 'POST',
@@ -26,7 +26,7 @@ async function resolvePostMeta(
     });
     if (!res.ok) return null;
     const data = (await res.json()) as {
-      posts?: Array<{ id: string; author_id: string; type?: string; expires_at?: string | null }>;
+      posts?: Array<{ id: string; author_id: string; type?: string; expires_at?: string | null; comments_disabled?: boolean }>;
     };
     return data.posts?.[0] || null;
   } catch {
@@ -315,6 +315,9 @@ export const interactionController = {
 
       const post = await resolvePostMeta(postId);
       if (!post) throw new HttpError(404, 'Post not found', 'NOT_FOUND');
+      if (post.comments_disabled) {
+        throw new HttpError(403, 'Comments are turned off for this post', 'COMMENTS_DISABLED');
+      }
       await assertNotBlocked(authorId, String(post.author_id));
 
       let notifyRecipientId = String(post.author_id);

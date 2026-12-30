@@ -26,6 +26,9 @@ const createVisionSchema = z.object({
   location: z.string().max(140).default(''),
   taggedUserIds: z.array(z.string().uuid()).max(30).default([]),
   visibility: z.enum(['public', 'followers', 'private']).default('public'),
+  hideLikeCount: z.boolean().default(false),
+  hideShareCount: z.boolean().default(false),
+  commentsDisabled: z.boolean().default(false),
 });
 
 const watchProgressSchema = z.object({
@@ -78,6 +81,9 @@ async function hydrateVisionList(rows: Array<Record<string, unknown>>, viewerId?
       chapters: Array.isArray(r.chapters) ? r.chapters : [],
       viewsCount: Number(r.views_count || 0),
       visibility: r.visibility,
+      hideLikeCount: Boolean(r.hide_like_count),
+      hideShareCount: Boolean(r.hide_share_count),
+      commentsDisabled: Boolean(r.comments_disabled),
       location: r.location || '',
       createdAt: r.created_at,
       author: summaries.get(String(r.author_id)) || null,
@@ -150,6 +156,9 @@ export const visionController = {
         tagged_user_ids: JSON.stringify(input.taggedUserIds),
         duration_seconds: input.durationSeconds ?? null,
         visibility: input.visibility,
+        hide_like_count: input.hideLikeCount,
+        hide_share_count: input.hideShareCount,
+        comments_disabled: input.commentsDisabled,
         status: 'published',
       });
 

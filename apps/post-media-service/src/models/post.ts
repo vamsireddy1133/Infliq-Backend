@@ -29,6 +29,9 @@ export const createPostSchema = z
     isAnonymous: z.boolean().default(false),
     durationSeconds: z.number().int().positive().max(14400).nullable().optional(),
     visibility: z.enum(['public', 'followers', 'private']).default('public'),
+    hideLikeCount: z.boolean().default(false),
+    hideShareCount: z.boolean().default(false),
+    commentsDisabled: z.boolean().default(false),
   })
   .superRefine((val, ctx) => {
     if (val.type === 'story' && val.durationSeconds && val.durationSeconds > 60) {
@@ -56,6 +59,9 @@ export const updatePostSchema = z.object({
   location: z.string().max(140).optional(),
   visibility: z.enum(['public', 'followers', 'private']).optional(),
   isArchived: z.boolean().optional(),
+  hideLikeCount: z.boolean().optional(),
+  hideShareCount: z.boolean().optional(),
+  commentsDisabled: z.boolean().optional(),
 });
 
 export function extractHashtagsFromText(text: string): string[] {
