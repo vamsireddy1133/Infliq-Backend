@@ -14,6 +14,11 @@ export const profileController = {
     try {
       const user = await ProfileModel.findById(req.user!.sub);
       if (!user) throw new HttpError(404, 'User not found', 'NOT_FOUND');
+      const scheduledDeletion = await db('account_deletion_requests')
+        .where({ user_id: user.id, status: 'scheduled' })
+        .orderBy('created_at', 'desc')
+        .first()
+        .catch(() => null);
       res.json({
         success: true,
         user: {
@@ -27,6 +32,8 @@ export const profileController = {
           website: user.website || null,
           isPrivate: Boolean(user.is_private),
           accountType: user.account_type,
+          accountStatus: user.account_status,
+          deletionScheduledAt: scheduledDeletion?.scheduled_for || null,
           emailVerified: Boolean(user.email_verified),
           phoneVerified: Boolean(user.phone_verified),
           createdAt: user.created_at,

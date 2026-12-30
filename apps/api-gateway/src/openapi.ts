@@ -312,7 +312,24 @@ export const openApiSpec = {
 
     // Profile, Security & Settings (Mobile + Web)
     '/api/users/me': {
-      get: { tags: ['Profile & Settings'], summary: 'Get Personal Information (name, username, email, phone, location, bio, avatar)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
+      get: {
+        tags: ['Profile & Settings'],
+        summary: 'Get Personal Information (includes accountStatus & deletionScheduledAt ISO timestamp or null)',
+        security: [{ bearerAuth: [] }],
+        responses: {
+          '200': {
+            description: 'OK',
+            content: {
+              'application/json': {
+                example: {
+                  success: true,
+                  user: { id: 'uuid', username: 'vamsireddy', name: 'Vamsi Reddy', email: 'vamsi@infliq.in', phone: '+918309470360', isPrivate: false, accountType: 'personal', accountStatus: 'active', deletionScheduledAt: null },
+                },
+              },
+            },
+          },
+        },
+      },
       patch: { tags: ['Profile & Settings'], summary: 'Update Personal Information (syncs Redis user:summary)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
     },
     '/api/users/{id}': { get: { tags: ['Profile & Settings'], summary: 'Get public user profile', responses: { '200': { description: 'OK' } } } },
@@ -323,15 +340,66 @@ export const openApiSpec = {
     '/api/users/me/preferences': { get: { tags: ['Profile & Settings'], summary: 'Get Notification, Language & Accessibility preferences', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
     '/api/users/me/preferences/notifications': { patch: { tags: ['Profile & Settings'], summary: 'Update Notification Preferences (7 toggles)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
     '/api/users/me/preferences/language': { patch: { tags: ['Profile & Settings'], summary: 'Update App Language', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
-    '/api/users/me/preferences/accessibility': { patch: { tags: ['Profile & Settings'], summary: 'Update Accessibility toggles (contrast, motion, autoplay, captions, image descriptions)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+    '/api/users/me/preferences/accessibility': {
+      patch: {
+        tags: ['Profile & Settings'],
+        summary: 'Update Accessibility toggles & textSize (small|medium|large|xlarge)',
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                properties: {
+                  increaseContrast: { type: 'boolean', example: false },
+                  reduceMotion: { type: 'boolean', example: false },
+                  autoplayVideos: { type: 'boolean', example: true },
+                  showCaptions: { type: 'boolean', example: true },
+                  imageDescriptions: { type: 'boolean', example: false },
+                  textSize: { type: 'string', enum: ['small', 'medium', 'large', 'xlarge'], example: 'medium' },
+                },
+              },
+            },
+          },
+        },
+        responses: { '200': { description: 'OK' } },
+      },
+    },
     '/api/users/me/verification-request': {
       get: { tags: ['Profile & Settings'], summary: 'Get verification badge eligibility & request status', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
       post: { tags: ['Profile & Settings'], summary: 'Submit Verified badge application', security: [{ bearerAuth: [] }], responses: { '201': { description: 'Created' } } },
     },
     '/api/users/me/account-type': { patch: { tags: ['Profile & Settings'], summary: 'Switch account type (personal | creator | business)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
     '/api/users/me/data-export': {
-      post: { tags: ['Profile & Settings'], summary: 'Request "Download your information" export', security: [{ bearerAuth: [] }], responses: { '202': { description: 'Queued' } } },
-      get: { tags: ['Profile & Settings'], summary: 'List data export requests', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
+      post: {
+        tags: ['Profile & Settings'],
+        summary: 'Request "Download your information" export',
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: false,
+          content: { 'application/json': { schema: { type: 'object', properties: { format: { type: 'string', enum: ['json', 'html'], default: 'json' } } } } },
+        },
+        responses: { '202': { description: 'Queued' } },
+      },
+      get: {
+        tags: ['Profile & Settings'],
+        summary: 'List data export requests (status: queued|processing|ready|failed; download_url present when ready)',
+        security: [{ bearerAuth: [] }],
+        responses: {
+          '200': {
+            description: 'OK',
+            content: {
+              'application/json': {
+                example: {
+                  success: true,
+                  exports: [{ id: 'uuid', user_id: 'uuid', format: 'json', status: 'ready', download_url: 'https://d3i9ihlcl2p2ds.cloudfront.net/exports/archive.zip', expires_at: '2027-01-06T07:00:00Z', processed_at: '2026-12-30T07:05:00Z', created_at: '2026-12-30T07:00:00Z' }],
+                },
+              },
+            },
+          },
+        },
+      },
     },
     '/api/users/me/deactivate': { post: { tags: ['Profile & Settings'], summary: 'Temporarily deactivate account', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Deactivated' } } } },
     '/api/users/me/delete-request': {
@@ -428,12 +496,55 @@ export const openApiSpec = {
     },
     '/api/social/requests/new': { get: { tags: ['Social Graph & Communities'], 'x-new': true, summary: 'List new pending incoming friend/follow requests + count', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK — { count, requests }' } } } },
     '/api/social/requests/incoming': { get: { tags: ['Social Graph & Communities'], summary: 'List incoming follow/friend requests', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
-    '/api/social/requests/outgoing': { get: { tags: ['Social Graph & Communities'], summary: 'List outgoing follow/friend requests', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+    '/api/social/requests/outgoing': {
+      get: {
+        tags: ['Social Graph & Communities'],
+        summary: 'List outgoing pending follow requests (cancel via DELETE /api/social/requests/{targetUserId} using recipient_id)',
+        security: [{ bearerAuth: [] }],
+        responses: {
+          '200': {
+            description: 'OK',
+            content: {
+              'application/json': {
+                example: {
+                  success: true,
+                  count: 1,
+                  requests: [{ id: 'uuid', requester_id: 'my-uuid', recipient_id: 'target-uuid', status: 'pending', created_at: '2026-12-30T07:00:00Z', recipient: { id: 'target-uuid', username: 'alex', name: 'Alex', avatar: null, isVerified: false } }],
+                },
+              },
+            },
+          },
+        },
+      },
+    },
     '/api/social/requests/{requestId}/accept': { post: { tags: ['Social Graph & Communities'], summary: 'Accept follow/friend request', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
     '/api/social/requests/{requestId}/reject': { post: { tags: ['Social Graph & Communities'], summary: 'Reject follow/friend request', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
     '/api/social/privacy': {
       get: { tags: ['Social Graph & Communities'], summary: 'Get Friends & Social privacy settings', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
-      patch: { tags: ['Social Graph & Communities'], summary: 'Update Friends & Social privacy settings', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
+      patch: {
+        tags: ['Social Graph & Communities'],
+        summary: 'Update Friends & Social privacy settings (whoCanTag/whoCanComment/whoCanMessage: everyone|followers|none; alias following->followers accepted)',
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                properties: {
+                  privateAccount: { type: 'boolean', example: false },
+                  showActivityStatus: { type: 'boolean', example: true },
+                  connectContacts: { type: 'boolean', example: false },
+                  whoCanMessage: { type: 'string', enum: ['everyone', 'followers', 'none'], example: 'everyone' },
+                  whoCanComment: { type: 'string', enum: ['everyone', 'followers', 'none'], example: 'everyone' },
+                  whoCanTag: { type: 'string', enum: ['everyone', 'followers', 'none'], example: 'followers' },
+                },
+              },
+            },
+          },
+        },
+        responses: { '200': { description: 'OK' } },
+      },
     },
     '/api/social/communities': {
       post: { tags: ['Social Graph & Communities'], summary: 'Create community/group', security: [{ bearerAuth: [] }], responses: { '201': { description: 'Created' } } },

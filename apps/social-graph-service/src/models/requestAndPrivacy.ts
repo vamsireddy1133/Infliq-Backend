@@ -1,13 +1,18 @@
 import { z } from 'zod';
 import { db } from '../config';
 
+const audienceEnum = z.preprocess(
+  (v) => (v === 'following' ? 'followers' : v),
+  z.enum(['everyone', 'followers', 'none'])
+);
+
 export const updateSocialPrivacySchema = z.object({
   privateAccount: z.boolean().optional(),
   showActivityStatus: z.boolean().optional(),
   connectContacts: z.boolean().optional(),
-  whoCanMessage: z.enum(['everyone', 'followers', 'none']).optional(),
-  whoCanComment: z.enum(['everyone', 'followers', 'none']).optional(),
-  whoCanTag: z.enum(['everyone', 'followers', 'none']).optional(),
+  whoCanMessage: audienceEnum.optional(),
+  whoCanComment: audienceEnum.optional(),
+  whoCanTag: audienceEnum.optional(),
 });
 
 export const RequestAndPrivacyModel = {
