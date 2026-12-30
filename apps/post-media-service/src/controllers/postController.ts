@@ -137,7 +137,7 @@ export const postController = {
       const authorId = req.user!.sub;
       const isStory = input.type === 'story';
       const isGhost = input.type === 'ghost_note';
-      const isAnonymous = isGhost ? input.isAnonymous : false;
+      const isAnonymous = isGhost ? (input.isAnonymous ?? true) : false;
       const expiresAt = isStory || isGhost ? new Date(Date.now() + 24 * 60 * 60 * 1000) : null;
 
       // Verify ownership of all attached mediaIds (prevents IDOR media attachment)

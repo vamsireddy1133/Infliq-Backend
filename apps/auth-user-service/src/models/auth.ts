@@ -35,6 +35,9 @@ export const usernameValidator = z
   .min(3, 'Username must be at least 3 characters')
   .max(40, 'Username must be at most 40 characters')
   .regex(/^[a-zA-Z0-9._]+$/, 'Only letters, numbers, dots (.) and underscores (_) are allowed')
+  .refine((v) => /[a-zA-Z]/.test(v), {
+    message: 'Username must contain at least one letter',
+  })
   .refine((v) => !v.startsWith('.') && !v.endsWith('.') && !v.includes('..'), {
     message: 'Username cannot start/end with a dot or contain consecutive dots',
   })
@@ -198,6 +201,7 @@ export const AuthModel = {
   async countByEmail(email: string, excludeUserId?: string): Promise<number> {
     const row = await db('users')
       .whereRaw('LOWER(email) = LOWER(?)', [email.trim()])
+      .andWhere({ email_verified: true })
       .modify((qb) => {
         if (excludeUserId) qb.andWhereNot({ id: excludeUserId });
       })
@@ -215,6 +219,7 @@ export const AuthModel = {
         if (normPhone && normPhone !== phone.trim()) qb.orWhere('phone', normPhone);
         if (rawDigits && rawDigits.length === 10) qb.orWhere('phone', rawDigits);
       })
+      .andWhere({ phone_verified: true })
       .modify((qb) => {
         if (excludeUserId) qb.andWhereNot({ id: excludeUserId });
       })
@@ -223,15 +228,30 @@ export const AuthModel = {
     return Number(row?.cnt || 0);
   },
 
-  findAllByIdentifier(identifier: string) {
+  async findAllByIdentifier(identifier: string) {
     const trimmed = identifier.trim();
     const digitsOnly = trimmed.replace(/\D/g, '');
     const maybePhone = looksLikePhone(trimmed);
     const normPhone = maybePhone ? normalizePhone(trimmed) : null;
     const last10 = maybePhone ? digitsOnly.slice(-10) : null;
+
+    // Phone-like identifiers match phone FIRST so an older digit username cannot hijack a phone owner
+    if (maybePhone) {
+      const phoneMatches = await db('users')
+        .where((qb) => {
+          qb.orWhere('phone', trimmed);
+          if (normPhone && normPhone !== trimmed) qb.orWhere('phone', normPhone);
+          if (last10 && last10 !== trimmed && last10 !== normPhone) qb.orWhere('phone', last10);
+        })
+        .orderBy('created_at', 'asc');
+      if (phoneMatches.length > 0) return phoneMatches;
+    }
+
     return db('users')
       .whereRaw('LOWER(username) = LOWER(?)', [trimmed])
-      .orWhereRaw('LOWER(email) = LOWER(?)', [trimmed])
+      .orWhere((qb) => {
+        qb.whereRaw('LOWER(email) = LOWER(?)', [trimmed]).andWhere({ email_verified: true });
+      })
       .orWhere('phone', trimmed)
       .modify((qb) => {
         if (normPhone && normPhone !== trimmed) qb.orWhere('phone', normPhone);
@@ -249,11 +269,13 @@ export const AuthModel = {
     return db('users')
       .where((qb) => {
         if (trimmed.includes('@')) {
-          qb.orWhereRaw('LOWER(email) = LOWER(?)', [trimmed]);
+          qb.whereRaw('LOWER(email) = LOWER(?)', [trimmed]).andWhere({ email_verified: true });
         } else if (maybePhone) {
-          qb.orWhere('phone', trimmed);
-          if (normPhone && normPhone !== trimmed) qb.orWhere('phone', normPhone);
-          if (last10 && last10 !== trimmed && last10 !== normPhone) qb.orWhere('phone', last10);
+          qb.where((pq) => {
+            pq.orWhere('phone', trimmed);
+            if (normPhone && normPhone !== trimmed) pq.orWhere('phone', normPhone);
+            if (last10 && last10 !== trimmed && last10 !== normPhone) pq.orWhere('phone', last10);
+          });
         } else {
           qb.orWhereRaw('LOWER(username) = LOWER(?)', [trimmed]);
         }
@@ -261,8 +283,9 @@ export const AuthModel = {
       .orderBy('created_at', 'asc');
   },
 
-  findByIdentifier(identifier: string) {
-    return this.findAllByIdentifier(identifier).first();
+  async findByIdentifier(identifier: string) {
+    const rows = await this.findAllByIdentifier(identifier);
+    return rows[0];
   },
 
   async createUser(data: {
@@ -274,8 +297,47 @@ export const AuthModel = {
     phone_verified: boolean;
     email_verified: boolean;
   }) {
-    const [user] = await db('users').insert(data).returning('*');
-    return user;
+    return db.transaction(async (trx) => {
+      // Advisory transaction locks serialize concurrent signups for the same email/phone
+      if (data.email && data.email_verified) {
+        const emailKey = `email:${data.email.toLowerCase()}`;
+        await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [emailKey]);
+        const row = await trx('users')
+          .whereRaw('LOWER(email) = LOWER(?)', [data.email])
+          .andWhere({ email_verified: true })
+          .count('* as cnt')
+          .first();
+        if (Number(row?.cnt || 0) >= MAX_ACCOUNTS_PER_CONTACT) {
+          const err = new Error(`Maximum ${MAX_ACCOUNTS_PER_CONTACT} accounts allowed per email address`) as Error & { statusCode?: number; code?: string };
+          err.statusCode = 409;
+          err.code = 'ACCOUNT_LIMIT_REACHED';
+          throw err;
+        }
+      }
+      if (data.phone && data.phone_verified) {
+        const phoneKey = `phone:${normalizePhone(data.phone)}`;
+        await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [phoneKey]);
+        const normPhone = normalizePhone(data.phone);
+        const last10 = data.phone.replace(/\D/g, '').slice(-10);
+        const row = await trx('users')
+          .where((qb) => {
+            qb.orWhere('phone', data.phone);
+            if (normPhone) qb.orWhere('phone', normPhone);
+            if (last10.length === 10) qb.orWhere('phone', last10);
+          })
+          .andWhere({ phone_verified: true })
+          .count('* as cnt')
+          .first();
+        if (Number(row?.cnt || 0) >= MAX_ACCOUNTS_PER_CONTACT) {
+          const err = new Error(`Maximum ${MAX_ACCOUNTS_PER_CONTACT} accounts allowed per phone number`) as Error & { statusCode?: number; code?: string };
+          err.statusCode = 409;
+          err.code = 'ACCOUNT_LIMIT_REACHED';
+          throw err;
+        }
+      }
+      const [user] = await trx('users').insert(data).returning('*');
+      return user;
+    });
   },
 
   async saveSession(data: {

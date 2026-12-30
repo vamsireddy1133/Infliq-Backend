@@ -38,6 +38,7 @@ import {
   checkAndSetCooldown,
   issueOtp,
   setOtpAlias,
+  validateOtpWithoutConsuming,
   verifyAndConsumeOtp,
   verifyOtpStep,
 } from '../services/otpService';
@@ -329,6 +330,8 @@ export const authController = {
 
       let phoneVerified = false;
       let emailVerified = false;
+      let savedEmail: string | null = normalizedEmail || null;
+      let savedPhone: string | null = normalizedPhone || null;
 
       if (data.firebaseIdToken) {
         // Real-time Firebase Phone Auth verification
@@ -337,12 +340,15 @@ export const authController = {
         if (normalizedPhone && fbPhone !== normalizedPhone) {
           throw new HttpError(400, 'Phone number does not match Firebase verification token', 'PHONE_MISMATCH');
         }
-        normalizedPhone = fbPhone;
+        savedPhone = fbPhone;
         phoneVerified = true;
+        // Do not save an unverified email during phone-only signup (prevents email-slot exhaustion & reset hijack)
+        savedEmail = fb.email ? fb.email.trim().toLowerCase() : null;
+        emailVerified = Boolean(savedEmail);
       }
 
-      if (normalizedPhone) {
-        const phoneCount = await AuthModel.countByPhone(normalizedPhone);
+      if (savedPhone && phoneVerified) {
+        const phoneCount = await AuthModel.countByPhone(savedPhone);
         if (phoneCount >= MAX_ACCOUNTS_PER_CONTACT) {
           throw new HttpError(
             409,
@@ -353,26 +359,39 @@ export const authController = {
       }
 
       if (!data.firebaseIdToken) {
-        // Accept OTP verified against either raw phone input, normalized E.164 phone, or email
-        const otpTarget = normalizedPhone || normalizedEmail!;
-        try {
-          await verifyAndConsumeOtp('register', otpTarget, data.otp, data.verificationToken);
-        } catch (err) {
-          if (normalizedEmail && normalizedPhone && normalizedEmail !== otpTarget) {
-            await verifyAndConsumeOtp('register', normalizedEmail, data.otp, data.verificationToken);
-          } else {
-            throw err;
+        // Verify whichever contact owns the OTP and ONLY persist that verified contact
+        if (normalizedPhone) {
+          try {
+            await verifyAndConsumeOtp('register', normalizedPhone, data.otp, data.verificationToken);
+            phoneVerified = true;
+            savedPhone = normalizedPhone;
+            savedEmail = null;
+            emailVerified = false;
+          } catch (err) {
+            if (normalizedEmail) {
+              await verifyAndConsumeOtp('register', normalizedEmail, data.otp, data.verificationToken);
+              emailVerified = true;
+              savedEmail = normalizedEmail;
+              savedPhone = null; // Never persist an unproven mobile number
+              phoneVerified = false;
+            } else {
+              throw err;
+            }
           }
+        } else if (normalizedEmail) {
+          await verifyAndConsumeOtp('register', normalizedEmail, data.otp, data.verificationToken);
+          emailVerified = true;
+          savedEmail = normalizedEmail;
+          savedPhone = null;
+          phoneVerified = false;
         }
-        phoneVerified = Boolean(normalizedPhone);
-        emailVerified = !normalizedPhone && Boolean(normalizedEmail);
       }
 
       const passwordHash = await bcrypt.hash(data.password, 12);
       const user = await AuthModel.createUser({
         username: normalizedUsername,
-        email: normalizedEmail || null,
-        phone: normalizedPhone || null,
+        email: savedEmail,
+        phone: savedPhone,
         password_hash: passwordHash,
         name: data.name || normalizedUsername,
         phone_verified: phoneVerified,
@@ -599,12 +618,13 @@ export const authController = {
         req.body
       );
 
+      // Step 1: Validate OTP/token WITHOUT consuming it yet (so ACCOUNT_SELECTION_REQUIRED or SAME_PASSWORD don't burn the code)
       let verifiedContact: string;
       if (firebaseIdToken) {
         const { phoneNumber } = await verifyFirebasePhoneToken(firebaseIdToken);
         verifiedContact = normalizePhone(phoneNumber);
       } else {
-        verifiedContact = await verifyAndConsumeOtp('reset_password', identifier, code, verificationToken);
+        verifiedContact = await validateOtpWithoutConsuming('reset_password', identifier, code, verificationToken);
       }
 
       // Find all accounts legitimately owned by the verified contact (or matching username if username reset)
@@ -625,26 +645,43 @@ export const authController = {
         throw new HttpError(403, `Account is ${ownedUsers[0].account_status}`, 'ACCOUNT_RESTRICTED');
       }
 
+      const trimmedId = identifier.trim();
+      const isDirectUsername = !trimmedId.includes('@') && !looksLikePhone(trimmedId);
+      const exactUsernameMatch = isDirectUsername
+        ? activeUsers.find((u) => String(u.username || '').toLowerCase() === trimmedId.toLowerCase())
+        : undefined;
+
       let targetUser: Record<string, unknown> | undefined;
       if (userId) {
         targetUser = activeUsers.find((u) => String(u.id) === userId);
         if (!targetUser) {
           throw new HttpError(403, 'Selected account does not belong to this verified contact', 'FORBIDDEN');
         }
+      } else if (exactUsernameMatch) {
+        // User typed their exact username -> reset that account directly without redundant picker
+        targetUser = exactUsernameMatch;
       } else if (activeUsers.length === 1) {
         targetUser = activeUsers[0];
       } else {
-        throw new HttpError(
-          400,
-          'Multiple accounts are linked to this contact. Please specify userId to reset.',
-          'ACCOUNT_SELECTION_REQUIRED'
-        );
+        // Return linked accounts (safe: OTP or Firebase phone token is ALREADY verified) without consuming OTP
+        res.status(400).json({
+          success: false,
+          code: 'ACCOUNT_SELECTION_REQUIRED',
+          error: 'Multiple accounts are linked to this contact. Please select an account and pass userId.',
+          accounts: activeUsers.map(toAccountPickerItem),
+        });
+        return;
       }
 
-      // Reject reusing the exact same current password
+      // Reject reusing the exact same current password (without burning the OTP)
       const sameAsOld = await bcrypt.compare(newPassword, String(targetUser.password_hash || DUMMY_BCRYPT_HASH));
       if (sameAsOld) {
         throw new HttpError(400, 'Choose a different password than your current password', 'SAME_PASSWORD');
+      }
+
+      // Now consume the OTP/token only once all checks pass
+      if (!firebaseIdToken) {
+        await verifyAndConsumeOtp('reset_password', identifier, code, verificationToken);
       }
 
       const passwordHash = await bcrypt.hash(newPassword, 12);
@@ -830,8 +867,8 @@ export const authController = {
         }
 
         const validatedUsername = usernameValidator.parse(requestedUsername).toLowerCase();
-        const rawEmail = req.body?.email ? String(req.body.email).trim().toLowerCase() : email?.toLowerCase();
-        const validatedEmail = rawEmail ? z.string().email().parse(rawEmail) : null;
+        // Only save email if it was verified by Firebase token (never save unverified req.body.email)
+        const validatedEmail = email ? z.string().email().parse(email.trim().toLowerCase()) : null;
 
         const usernameTaken = await AuthModel.findByUsername(validatedUsername);
         if (usernameTaken) {
@@ -859,7 +896,7 @@ export const authController = {
           password_hash: passwordHash,
           name: req.body?.name ? String(req.body.name).trim().slice(0, 120) : validatedUsername,
           phone_verified: true,
-          email_verified: false,
+          email_verified: Boolean(validatedEmail),
         });
 
         const issued = await issueSessionAndTokens(newUser, true, meta);

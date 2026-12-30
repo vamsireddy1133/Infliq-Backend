@@ -26,7 +26,7 @@ export const createPostSchema = z
       .optional(),
     filterMetadata: z.record(z.unknown()).nullable().optional(),
     communityId: z.string().uuid().nullable().optional(),
-    isAnonymous: z.boolean().default(false),
+    isAnonymous: z.boolean().optional(),
     durationSeconds: z.number().int().positive().max(14400).nullable().optional(),
     visibility: z.enum(['public', 'followers', 'private']).default('public'),
     hideLikeCount: z.boolean().default(false),

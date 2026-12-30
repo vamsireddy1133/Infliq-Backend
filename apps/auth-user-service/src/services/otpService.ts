@@ -165,6 +165,55 @@ export async function verifyOtpStep(
 }
 
 /**
+ * Validates an OTP or verificationToken WITHOUT consuming it, so multi-step checks
+ * (like ACCOUNT_SELECTION_REQUIRED or SAME_PASSWORD) don't force the user to re-request a code.
+ */
+export async function validateOtpWithoutConsuming(
+  purpose: OtpPurpose,
+  target: string,
+  code?: string,
+  verificationToken?: string
+): Promise<string> {
+  const norm = await resolveOtpTarget(purpose, target);
+
+  if (verificationToken) {
+    const vKey = verifiedTokenKey(purpose, norm, verificationToken.trim());
+    const ok = await redis.get(vKey);
+    if (ok) return norm;
+    throw new HttpError(400, 'Verification token expired or invalid', 'OTP_INVALID');
+  }
+
+  if (!code) {
+    throw new HttpError(400, 'Verification code is required', 'OTP_REQUIRED');
+  }
+
+  const candidateHash = hashOtp(code.trim());
+  const vCodeKey = verifiedCodeKey(purpose, norm);
+  const preVerifiedHash = await redis.get(vCodeKey);
+  if (preVerifiedHash && preVerifiedHash === candidateHash) {
+    return norm;
+  }
+
+  const key = otpKey(purpose, norm);
+  const attKey = otpAttemptsKey(purpose, norm);
+  const storedHash = await redis.get(key);
+  if (!storedHash) {
+    throw new HttpError(400, 'Verification code expired or not found', 'OTP_INVALID');
+  }
+
+  if (storedHash !== candidateHash) {
+    const attempts = await redis.incr(attKey);
+    if (attempts >= MAX_OTP_ATTEMPTS) {
+      await redis.del(key, attKey);
+      throw new HttpError(429, 'Too many invalid attempts. Request a new code.', 'OTP_LOCKED');
+    }
+    throw new HttpError(400, 'Invalid verification code', 'OTP_INVALID');
+  }
+
+  return norm;
+}
+
+/**
  * Final consumption on /register, /reset-password, /users/me contact change, or /login/2fa/verify.
  * Resolves aliases and accepts a fresh OTP code, a pre-verified code, or a verificationToken.
  */
