@@ -1,7 +1,10 @@
 import { execFile } from 'child_process';
+import { createWriteStream } from 'fs';
 import fs from 'fs/promises';
 import os from 'os';
 import path from 'path';
+import type { Readable } from 'stream';
+import { pipeline } from 'stream/promises';
 import { promisify } from 'util';
 import { GetObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
 import { logger, s3, S3_BUCKET } from '../config';
@@ -17,11 +20,26 @@ export async function isFfmpegAvailable(): Promise<boolean> {
   }
 }
 
+async function probeDurationSeconds(filePath: string): Promise<number | null> {
+  try {
+    const { stdout } = await execFileAsync(
+      'ffprobe',
+      ['-v', 'error', '-show_entries', 'format=duration', '-of', 'default=noprint_wrappers=1:nokey=1', filePath],
+      { timeout: 15_000 }
+    );
+    const parsed = parseFloat(stdout.trim());
+    if (Number.isFinite(parsed) && parsed > 0) return Math.max(1, Math.round(parsed));
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 async function downloadFromS3(key: string, destPath: string): Promise<void> {
   const res = await s3.send(new GetObjectCommand({ Bucket: S3_BUCKET, Key: key }));
   if (!res.Body) throw new Error(`Empty S3 body for ${key}`);
-  const bytes = await res.Body.transformToByteArray();
-  await fs.writeFile(destPath, bytes);
+  // Stream directly to disk to prevent OOM on large 30-min+ Vision videos
+  await pipeline(res.Body as Readable, createWriteStream(destPath));
 }
 
 async function uploadToS3(filePath: string, key: string, contentType: string): Promise<void> {
@@ -32,7 +50,7 @@ async function uploadToS3(filePath: string, key: string, contentType: string): P
 export async function transcodeVideoToHlsAndThumb(params: {
   mediaId: string;
   s3Key: string;
-}): Promise<{ thumbnailKey: string; hlsKey: string }> {
+}): Promise<{ thumbnailKey: string; hlsKey: string; durationSeconds: number | null }> {
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), `infliq-${params.mediaId}-`));
   const inputPath = path.join(tmpDir, 'input.mp4');
   const thumbPath = path.join(tmpDir, 'thumb.jpg');
@@ -42,10 +60,13 @@ export async function transcodeVideoToHlsAndThumb(params: {
   try {
     await downloadFromS3(params.s3Key, inputPath);
 
-    // 1. Extract JPEG thumbnail at 1s mark
+    const durationSeconds = await probeDurationSeconds(inputPath);
+    const thumbSeek = durationSeconds !== null && durationSeconds < 2 ? '00:00:00' : '00:00:01';
+
+    // 1. Extract JPEG thumbnail safely (handles sub-1s clips)
     await execFileAsync(
       'ffmpeg',
-      ['-y', '-ss', '00:00:01', '-i', inputPath, '-vframes', '1', '-q:v', '3', thumbPath],
+      ['-y', '-ss', thumbSeek, '-i', inputPath, '-vframes', '1', '-q:v', '3', thumbPath],
       { timeout: 60_000 }
     );
 
@@ -73,7 +94,7 @@ export async function transcodeVideoToHlsAndThumb(params: {
         'hls',
         playlistPath,
       ],
-      { timeout: 5 * 60_000 }
+      { timeout: 15 * 60_000 }
     );
 
     const thumbnailKey = `processed/${params.mediaId}/thumb.jpg`;
@@ -86,8 +107,12 @@ export async function transcodeVideoToHlsAndThumb(params: {
     }
 
     const hlsKey = `processed/${params.mediaId}/master.m3u8`;
-    logger.info('FFmpeg HLS transcoding uploaded to S3', { mediaId: params.mediaId, segments: hlsFiles.length });
-    return { thumbnailKey, hlsKey };
+    logger.info('FFmpeg HLS transcoding uploaded to S3', {
+      mediaId: params.mediaId,
+      segments: hlsFiles.length,
+      durationSeconds,
+    });
+    return { thumbnailKey, hlsKey, durationSeconds };
   } finally {
     await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
   }

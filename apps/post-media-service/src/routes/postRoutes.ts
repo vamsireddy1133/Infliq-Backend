@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { optionalAuth } from '@infliq/shared';
 import { extendedFeaturesController } from '../controllers/extendedFeaturesController';
 import { mainController } from '../controllers/mainController';
+import { visionController } from '../controllers/visionController';
 import { authenticate, internalOnly } from '../middlewares';
 
 export const publicPostRoutes = Router();
@@ -41,3 +42,4 @@ internalPostRoutes.get('/query', internalOnly, mainController.post.queryInternal
 internalPostRoutes.post('/batch', internalOnly, mainController.post.batchInternal);
 internalPostRoutes.post('/by-authors', internalOnly, mainController.post.byAuthorsInternal);
 internalPostRoutes.patch('/:id/remove', internalOnly, mainController.post.removeInternal);
+internalPostRoutes.post('/backfill-vision', internalOnly, visionController.backfillVisionMedia);

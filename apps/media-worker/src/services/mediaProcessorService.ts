@@ -17,15 +17,17 @@ export async function processMediaJob(data: MediaJobPayload) {
   const cdnUrl = `${CDN_BASE_URL}/${data.s3Key}`;
   let thumbnailUrl = cdnUrl;
   let hlsUrl: string | undefined;
+  let durationSeconds: number | null = null;
 
   if (data.kind === 'video') {
     if (hasAwsCreds && (await isFfmpegAvailable())) {
-      const { thumbnailKey, hlsKey } = await transcodeVideoToHlsAndThumb({
+      const result = await transcodeVideoToHlsAndThumb({
         mediaId: data.mediaId,
         s3Key: data.s3Key,
       });
-      thumbnailUrl = `${CDN_BASE_URL}/${thumbnailKey}`;
-      hlsUrl = `${CDN_BASE_URL}/${hlsKey}`;
+      thumbnailUrl = `${CDN_BASE_URL}/${result.thumbnailKey}`;
+      hlsUrl = `${CDN_BASE_URL}/${result.hlsKey}`;
+      durationSeconds = result.durationSeconds;
     } else {
       // Never fabricate non-existent HLS/thumbnail URLs — fall back to raw cdnUrl
       thumbnailUrl = cdnUrl;
@@ -39,8 +41,9 @@ export async function processMediaJob(data: MediaJobPayload) {
     cdnUrl,
     thumbnailUrl,
     ...(hlsUrl ? { hlsUrl } : {}),
+    ...(durationSeconds ? { durationSeconds } : {}),
   });
 
-  logger.info('Media job complete and published to Kafka media.events', { mediaId: data.mediaId, cdnUrl, hlsUrl });
-  return { mediaId: data.mediaId, cdnUrl, thumbnailUrl, hlsUrl };
+  logger.info('Media job complete and published to Kafka media.events', { mediaId: data.mediaId, cdnUrl, hlsUrl, durationSeconds });
+  return { mediaId: data.mediaId, cdnUrl, thumbnailUrl, hlsUrl, durationSeconds };
 }

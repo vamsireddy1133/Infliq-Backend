@@ -335,11 +335,56 @@ export const openApiSpec = {
     '/api/users/{id}/highlights': { get: { tags: ['Posts, Stories & Media'], 'x-new': true, summary: 'List Story Highlights for a user profile', responses: { '200': { description: 'OK' } } } },
     '/api/users/me/time-spent': {
       get: { tags: ['Profile & Settings'], 'x-new': true, summary: 'Get daily & average app time spent', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
-      post: { tags: ['Profile & Settings'], 'x-new': true, summary: 'Log app usage seconds for today', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
+      post: {
+        tags: ['Profile & Settings'],
+        'x-new': true,
+        summary: 'Log app usage seconds for today (daily total clamped <= 86400s)',
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['seconds'],
+                properties: {
+                  seconds: { type: 'integer', minimum: 1, maximum: 86400, example: 120 },
+                  day: { type: 'string', format: 'date', example: '2026-12-30', description: 'Optional local date YYYY-MM-DD (within +/-1.5d of UTC)' },
+                },
+              },
+            },
+          },
+        },
+        responses: { '200': { description: 'OK' } },
+      },
     },
-    '/api/users/me/preferences/data-saver': { patch: { tags: ['Profile & Settings'], 'x-new': true, summary: 'Toggle Data Saver preference', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+    '/api/users/me/preferences/data-saver': {
+      patch: {
+        tags: ['Profile & Settings'],
+        'x-new': true,
+        summary: 'Toggle Data Saver preference',
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: { 'application/json': { schema: { type: 'object', required: ['dataSaver'], properties: { dataSaver: { type: 'boolean', example: true } } } } },
+        },
+        responses: { '200': { description: 'OK' } },
+      },
+    },
     '/api/users/me/security/emails': { get: { tags: ['Authentication'], 'x-new': true, summary: 'List recent security emails sent to account', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
-    '/api/users/me/verification-visibility': { patch: { tags: ['Profile & Settings'], 'x-new': true, summary: 'Toggle Verified badge visibility on profile', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+    '/api/users/me/verification-visibility': {
+      patch: {
+        tags: ['Profile & Settings'],
+        'x-new': true,
+        summary: 'Toggle Verified badge visibility on profile (requires isVerified: true)',
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: { 'application/json': { schema: { type: 'object', required: ['showVerifiedBadge'], properties: { showVerifiedBadge: { type: 'boolean', example: true } } } } },
+        },
+        responses: { '200': { description: 'OK' }, '403': { description: 'NOT_VERIFIED' } },
+      },
+    },
     '/api/support/tickets': {
       post: { tags: ['Profile & Settings'], 'x-new': true, summary: 'Create a Support / Report a Problem ticket', security: [{ bearerAuth: [] }], responses: { '201': { description: 'Created' } } },
       get: { tags: ['Profile & Settings'], 'x-new': true, summary: 'List my support tickets', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
@@ -382,7 +427,19 @@ export const openApiSpec = {
       get: { tags: ['Social Graph & Communities'], 'x-new': true, summary: 'List pending join requests (owner/moderator)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
     },
     '/api/social/communities/{id}/requests/{reqId}/approve': { post: { tags: ['Social Graph & Communities'], 'x-new': true, summary: 'Approve a private community join request', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Approved' } } } },
-    '/api/social/communities/{id}/members/{userId}/role': { patch: { tags: ['Social Graph & Communities'], 'x-new': true, summary: 'Update community member role (owner only)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Updated' } } } },
+    '/api/social/communities/{id}/members/{userId}/role': {
+      patch: {
+        tags: ['Social Graph & Communities'],
+        'x-new': true,
+        summary: 'Update community member role (owner only)',
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: { 'application/json': { schema: { type: 'object', required: ['role'], properties: { role: { type: 'string', enum: ['member', 'moderator', 'admin'], example: 'moderator' } } } } },
+        },
+        responses: { '200': { description: 'Updated' } },
+      },
+    },
     '/api/social/communities/{id}/members/{userId}': { delete: { tags: ['Social Graph & Communities'], 'x-new': true, summary: 'Remove/kick a community member (owner/moderator)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Removed' } } } },
     '/api/social/close-friends': { get: { tags: ['Social Graph & Communities'], 'x-new': true, summary: 'List Close Friends', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
     '/api/social/close-friends/{targetUserId}': {
@@ -463,22 +520,147 @@ export const openApiSpec = {
     },
     '/api/posts/stories': { get: { tags: ['Posts, Stories & Media'], summary: 'List active 24h stories (own + following, sorted unseen-first with hasSeen)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
     '/api/posts/stories/archive': { get: { tags: ['Posts, Stories & Media'], 'x-new': true, summary: 'List owner expired/archived stories (Story Archive)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
-    '/api/posts/highlights': { post: { tags: ['Posts, Stories & Media'], 'x-new': true, summary: 'Create a Story Highlight', security: [{ bearerAuth: [] }], responses: { '201': { description: 'Created' } } } },
+    '/api/posts/highlights': {
+      post: {
+        tags: ['Posts, Stories & Media'],
+        'x-new': true,
+        summary: 'Create a Story Highlight',
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['title', 'storyIds'],
+                properties: {
+                  title: { type: 'string', minLength: 1, maxLength: 80, example: 'Trips 2026' },
+                  coverUrl: { type: 'string', format: 'uri', nullable: true },
+                  storyIds: { type: 'array', minItems: 1, maxItems: 50, items: { type: 'string', format: 'uuid' } },
+                },
+              },
+            },
+          },
+        },
+        responses: { '201': { description: 'Created' } },
+      },
+    },
     '/api/posts/highlights/{id}': {
-      patch: { tags: ['Posts, Stories & Media'], 'x-new': true, summary: 'Edit a Story Highlight', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Updated' } } },
+      patch: {
+        tags: ['Posts, Stories & Media'],
+        'x-new': true,
+        summary: 'Edit a Story Highlight',
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                properties: {
+                  title: { type: 'string', minLength: 1, maxLength: 80 },
+                  coverUrl: { type: 'string', format: 'uri', nullable: true },
+                  storyIds: { type: 'array', maxItems: 50, items: { type: 'string', format: 'uuid' } },
+                },
+              },
+            },
+          },
+        },
+        responses: { '200': { description: 'Updated' } },
+      },
       delete: { tags: ['Posts, Stories & Media'], 'x-new': true, summary: 'Delete a Story Highlight', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Deleted' } } },
     },
     '/api/posts/drafts': {
       get: { tags: ['Posts, Stories & Media'], 'x-new': true, summary: 'List saved post drafts', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
-      post: { tags: ['Posts, Stories & Media'], 'x-new': true, summary: 'Save a new post draft', security: [{ bearerAuth: [] }], responses: { '201': { description: 'Created' } } },
+      post: {
+        tags: ['Posts, Stories & Media'],
+        'x-new': true,
+        summary: 'Save a new post draft',
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                properties: {
+                  type: { type: 'string', enum: ['post', 'short', 'story', 'vision', 'ghost_note', 'verified_voice'], example: 'post' },
+                  feedChannel: { type: 'string', enum: ['general', 'verified', 'global_pulse', 'ghost_note'], example: 'general' },
+                  title: { type: 'string', maxLength: 200 },
+                  caption: { type: 'string', maxLength: 2200, example: 'Work in progress #infliq' },
+                  category: { type: 'string', maxLength: 60 },
+                  hashtags: { type: 'array', items: { type: 'string' } },
+                  mediaIds: { type: 'array', items: { type: 'string', format: 'uuid' } },
+                  location: { type: 'string', maxLength: 140 },
+                  taggedUserIds: { type: 'array', items: { type: 'string', format: 'uuid' } },
+                  visibility: { type: 'string', enum: ['public', 'followers', 'private'], example: 'public' },
+                },
+              },
+            },
+          },
+        },
+        responses: { '201': { description: 'Created' } },
+      },
     },
     '/api/posts/drafts/{id}': {
-      patch: { tags: ['Posts, Stories & Media'], 'x-new': true, summary: 'Edit or publish a post draft', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Updated' } } },
+      patch: {
+        tags: ['Posts, Stories & Media'],
+        'x-new': true,
+        summary: 'Edit or publish a post draft (pass publish: true to publish)',
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                properties: {
+                  title: { type: 'string', maxLength: 200 },
+                  caption: { type: 'string', maxLength: 2200 },
+                  location: { type: 'string', maxLength: 140 },
+                  mediaIds: { type: 'array', items: { type: 'string', format: 'uuid' } },
+                  hashtags: { type: 'array', items: { type: 'string' } },
+                  publish: { type: 'boolean', example: false },
+                },
+              },
+            },
+          },
+        },
+        responses: { '200': { description: 'Updated' } },
+      },
       delete: { tags: ['Posts, Stories & Media'], 'x-new': true, summary: 'Delete a post draft', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Deleted' } } },
     },
     '/api/posts/scheduled': {
       get: { tags: ['Posts, Stories & Media'], 'x-new': true, summary: 'List scheduled posts', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
-      post: { tags: ['Posts, Stories & Media'], 'x-new': true, summary: 'Create a scheduled post (future ISO timestamp)', security: [{ bearerAuth: [] }], responses: { '201': { description: 'Created' } } },
+      post: {
+        tags: ['Posts, Stories & Media'],
+        'x-new': true,
+        summary: 'Create a scheduled post (requires future ISO scheduledFor; scheduledAt alias also accepted)',
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['scheduledFor'],
+                properties: {
+                  scheduledFor: { type: 'string', format: 'date-time', example: '2026-12-31T12:00:00Z', description: 'Future ISO timestamp (scheduledAt alias also accepted)' },
+                  type: { type: 'string', enum: ['post', 'short', 'story', 'vision', 'ghost_note', 'verified_voice'], example: 'post' },
+                  title: { type: 'string', maxLength: 200 },
+                  caption: { type: 'string', maxLength: 2200 },
+                  category: { type: 'string', maxLength: 60 },
+                  hashtags: { type: 'array', items: { type: 'string' } },
+                  mediaIds: { type: 'array', items: { type: 'string', format: 'uuid' } },
+                  location: { type: 'string', maxLength: 140 },
+                  visibility: { type: 'string', enum: ['public', 'followers', 'private'], example: 'public' },
+                },
+              },
+            },
+          },
+        },
+        responses: { '201': { description: 'Created' } },
+      },
     },
     '/api/posts/scheduled/{id}': { delete: { tags: ['Posts, Stories & Media'], 'x-new': true, summary: 'Cancel/delete a scheduled post', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Deleted' } } } },
     '/api/media/audio-tracks': { get: { tags: ['Posts, Stories & Media'], 'x-new': true, summary: 'Browse/search audio & music track catalog', responses: { '200': { description: 'OK' } } } },
@@ -633,7 +815,39 @@ export const openApiSpec = {
     },
     '/api/events': {
       get: { tags: ['Feeds'], 'x-new': true, summary: 'Discover events (filter by ?city=&category=&q=&fromDate=)', responses: { '200': { description: 'OK' } } },
-      post: { tags: ['Feeds'], 'x-new': true, summary: 'Create an event', security: [{ bearerAuth: [] }], responses: { '201': { description: 'Created' } } },
+      post: {
+        tags: ['Feeds'],
+        'x-new': true,
+        summary: 'Create an event',
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['title', 'startsAt'],
+                properties: {
+                  title: { type: 'string', minLength: 2, maxLength: 200, example: 'Hyderabad Creators Meetup' },
+                  description: { type: 'string', maxLength: 2000 },
+                  category: { type: 'string', maxLength: 60, example: 'meetup' },
+                  venue: { type: 'string', maxLength: 200, example: 'T-Hub' },
+                  city: { type: 'string', maxLength: 120, example: 'Hyderabad' },
+                  lat: { type: 'number', nullable: true },
+                  lng: { type: 'number', nullable: true },
+                  coverUrl: { type: 'string', format: 'uri', nullable: true },
+                  startsAt: { type: 'string', format: 'date-time', example: '2026-12-31T18:00:00Z' },
+                  endsAt: { type: 'string', format: 'date-time', nullable: true },
+                  capacity: { type: 'integer', nullable: true, example: 100 },
+                  priceMinor: { type: 'integer', minimum: 0, example: 0 },
+                  currency: { type: 'string', example: 'INR' },
+                },
+              },
+            },
+          },
+        },
+        responses: { '201': { description: 'Created' } },
+      },
     },
     '/api/events/{id}': { get: { tags: ['Feeds'], 'x-new': true, summary: 'Get event detail + attendeesCount', responses: { '200': { description: 'OK' } } } },
     '/api/events/{id}/book': {
@@ -650,11 +864,70 @@ export const openApiSpec = {
     '/api/analytics/posts/{postId}': { get: { tags: ['Profile & Settings'], 'x-new': true, summary: 'Per-post creator analytics (views, unique viewers)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
     '/api/debates': {
       get: { tags: ['Feeds'], 'x-new': true, summary: 'List active debates & polls', responses: { '200': { description: 'OK' } } },
-      post: { tags: ['Feeds'], 'x-new': true, summary: 'Create a debate / poll', security: [{ bearerAuth: [] }], responses: { '201': { description: 'Created' } } },
+      post: {
+        tags: ['Feeds'],
+        'x-new': true,
+        summary: 'Create a debate / poll (canonical field: topic; title alias also accepted)',
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['topic'],
+                properties: {
+                  topic: { type: 'string', minLength: 5, maxLength: 240, example: 'Should short-form video replace blogs?' },
+                  description: { type: 'string', maxLength: 2000 },
+                  category: { type: 'string', maxLength: 60, example: 'tech' },
+                  options: { type: 'array', minItems: 2, maxItems: 4, items: { type: 'string' }, example: ['Agree', 'Disagree'] },
+                  closesAt: { type: 'string', format: 'date-time', nullable: true },
+                },
+              },
+            },
+          },
+        },
+        responses: { '201': { description: 'Created' } },
+      },
     },
     '/api/debates/{id}': { get: { tags: ['Feeds'], 'x-new': true, summary: 'Get debate details, poll vote counts & comments', responses: { '200': { description: 'OK' } } } },
-    '/api/debates/{id}/vote': { post: { tags: ['Feeds'], 'x-new': true, summary: 'Cast or update vote on a debate poll', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Voted' } } } },
-    '/api/debates/{id}/comments': { post: { tags: ['Feeds'], 'x-new': true, summary: 'Add a comment to a debate', security: [{ bearerAuth: [] }], responses: { '201': { description: 'Created' } } } },
+    '/api/debates/{id}/vote': {
+      post: {
+        tags: ['Feeds'],
+        'x-new': true,
+        summary: 'Cast or update vote on a debate poll (0-based integer optionIndex; numeric optionId alias also accepted)',
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: { 'application/json': { schema: { type: 'object', required: ['optionIndex'], properties: { optionIndex: { type: 'integer', minimum: 0, example: 0 } } } } },
+        },
+        responses: { '200': { description: 'Voted' } },
+      },
+    },
+    '/api/debates/{id}/comments': {
+      post: {
+        tags: ['Feeds'],
+        'x-new': true,
+        summary: 'Add a comment to a debate',
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['body'],
+                properties: {
+                  body: { type: 'string', minLength: 1, maxLength: 1000, example: 'Great point!' },
+                  side: { type: 'string', maxLength: 60, nullable: true, example: 'Agree' },
+                },
+              },
+            },
+          },
+        },
+        responses: { '201': { description: 'Created' } },
+      },
+    },
     '/api/engagement/liked': { get: { tags: ['Engagement'], 'x-new': true, summary: 'List hydrated posts liked by the current user', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
     '/api/engagement/posts/{postId}/repost': {
       post: { tags: ['Engagement'], 'x-new': true, summary: 'Repost a post or short', security: [{ bearerAuth: [] }], responses: { '201': { description: 'Reposted' } } },
@@ -773,7 +1046,16 @@ export const openApiSpec = {
     },
     '/api/engagement/posts/{postId}/likes': { get: { tags: ['Engagement'], summary: 'List users who liked a post (MGET hydrated)', responses: { '200': { description: 'OK' } } } },
     '/api/engagement/posts/{postId}/react': {
-      post: { tags: ['Engagement'], summary: 'React to a post (like|love|fire|laugh|clap|wow)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
+      post: {
+        tags: ['Engagement'],
+        summary: 'React to a post (like|love|fire|laugh|clap|wow)',
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: { 'application/json': { schema: { type: 'object', required: ['reaction'], properties: { reaction: { type: 'string', enum: ['like', 'love', 'fire', 'laugh', 'clap', 'wow'], example: 'fire' } } } } },
+        },
+        responses: { '200': { description: 'OK' } },
+      },
       delete: { tags: ['Engagement'], summary: 'Remove reaction', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
     },
     '/api/engagement/posts/{postId}/save': {
@@ -1011,7 +1293,34 @@ export const openApiSpec = {
 
     // Payment Service (Service #8 — Easebuzz)
     '/api/payments/orders': {
-      post: { tags: ['Payments'], summary: 'Initiate idempotent Easebuzz payment (returns accessKey & paymentUrl)', security: [{ bearerAuth: [] }], responses: { '201': { description: 'Created' } } },
+      post: {
+        tags: ['Payments'],
+        summary: 'Initiate idempotent Easebuzz payment (returns accessKey & paymentUrl)',
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['amountMinor', 'purpose'],
+                properties: {
+                  amountMinor: { type: 'integer', minimum: 1, maximum: 100000000, example: 49900, description: 'Amount in paise (49900 = INR 499.00)' },
+                  currency: { type: 'string', enum: ['INR'], example: 'INR' },
+                  purpose: { type: 'string', enum: ['creator_tip', 'subscription', 'boost', 'badge'], example: 'subscription' },
+                  firstname: { type: 'string', example: 'Infliq User' },
+                  email: { type: 'string', format: 'email', example: 'user@infliq.com' },
+                  phone: { type: 'string', example: '9999999999' },
+                  surl: { type: 'string', format: 'uri' },
+                  furl: { type: 'string', format: 'uri' },
+                  metadata: { type: 'object' },
+                },
+              },
+            },
+          },
+        },
+        responses: { '201': { description: 'Created' } },
+      },
       get: { tags: ['Payments'], summary: 'List user payment history', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
     },
     '/api/payments/orders/{id}': { get: { tags: ['Payments'], summary: 'Get order details', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },

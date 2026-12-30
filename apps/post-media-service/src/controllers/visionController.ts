@@ -1,7 +1,7 @@
 import type { Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import { assertUuid, getUserSummaries, HttpError, KAFKA_TOPICS } from '@infliq/shared';
-import { db, kafkaProducer, logger, redis } from '../config';
+import { db, kafkaProducer, logger, mediaQueue, redis } from '../config';
 import { MediaModel } from '../models/media';
 import { extractHashtagsFromText, PostModel } from '../models/post';
 
@@ -304,6 +304,53 @@ export const visionController = {
         durationSeconds: totalDuration,
         completed,
       });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  // POST /internal/posts/backfill-vision — Re-queue existing Vision videos missing duration, HLS, or thumbnail
+  async backfillVisionMedia(_req: Request, res: Response, next: NextFunction) {
+    try {
+      const visionPosts = (await db('posts')
+        .where({ type: 'vision', status: 'published' })
+        .select('id', 'media_ids', 'duration_seconds')) as Array<{
+        id: string;
+        media_ids: string[];
+        duration_seconds: number | null;
+      }>;
+
+      const mediaIds = Array.from(
+        new Set(visionPosts.flatMap((p) => (Array.isArray(p.media_ids) ? p.media_ids.map(String) : [])))
+      );
+      if (mediaIds.length === 0) {
+        res.json({ success: true, queued: 0 });
+        return;
+      }
+
+      const assets = (await db('media_assets').whereIn('id', mediaIds)) as Array<Record<string, unknown>>;
+      const needsDurationMediaIds = new Set(
+        visionPosts
+          .filter((p) => !p.duration_seconds || p.duration_seconds <= 0)
+          .flatMap((p) => (Array.isArray(p.media_ids) ? p.media_ids.map(String) : []))
+      );
+
+      let queued = 0;
+      for (const asset of assets) {
+        if (asset.kind !== 'video') continue;
+        const missingHlsOrThumb = !asset.hls_url || !asset.thumbnail_url || asset.thumbnail_url === asset.cdn_url;
+        if (missingHlsOrThumb || needsDurationMediaIds.has(String(asset.id))) {
+          await mediaQueue.add('process-media', {
+            mediaId: String(asset.id),
+            ownerId: String(asset.owner_id),
+            s3Key: String(asset.s3_key),
+            mimeType: String(asset.mime_type),
+            kind: 'video',
+          });
+          queued++;
+        }
+      }
+      res.json({ success: true, checkedVisionPosts: visionPosts.length, queued });
     } catch (err) {
       next(err);
     }

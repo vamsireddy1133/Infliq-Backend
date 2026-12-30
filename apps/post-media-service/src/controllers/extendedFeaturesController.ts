@@ -436,7 +436,8 @@ export const extendedFeaturesController = {
 
   async createScheduled(req: Request, res: Response, next: NextFunction) {
     try {
-      const scheduledFor = req.body?.scheduledFor ? new Date(String(req.body.scheduledFor)) : null;
+      const rawScheduled = req.body?.scheduledFor || req.body?.scheduledAt;
+      const scheduledFor = rawScheduled ? new Date(String(rawScheduled)) : null;
       if (!scheduledFor || Number.isNaN(scheduledFor.getTime()) || scheduledFor.getTime() <= Date.now()) {
         throw new HttpError(400, 'scheduledFor must be a valid future ISO timestamp', 'BAD_REQUEST');
       }
@@ -571,7 +572,11 @@ export const extendedFeaturesController = {
 
   async createDebate(req: Request, res: Response, next: NextFunction) {
     try {
-      const input = createDebateSchema.parse(req.body);
+      const bodyWithAlias = {
+        ...req.body,
+        topic: req.body?.topic ?? req.body?.title,
+      };
+      const input = createDebateSchema.parse(bodyWithAlias);
       const [debate] = await db('debates')
         .insert({
           author_id: req.user!.sub,
@@ -634,9 +639,10 @@ export const extendedFeaturesController = {
       const debate = await db('debates').where({ id }).first();
       if (!debate) throw new HttpError(404, 'Debate not found', 'NOT_FOUND');
       const options: string[] = Array.isArray(debate.options) ? debate.options : [];
-      const optionIndex = Number(req.body?.optionIndex);
+      const rawIdx = req.body?.optionIndex !== undefined ? req.body.optionIndex : req.body?.optionId;
+      const optionIndex = Number(rawIdx);
       if (!Number.isInteger(optionIndex) || optionIndex < 0 || optionIndex >= options.length) {
-        throw new HttpError(400, 'Invalid optionIndex', 'BAD_REQUEST');
+        throw new HttpError(400, 'Invalid optionIndex (must be 0-based integer index into options)', 'BAD_REQUEST');
       }
       await db('debate_votes')
         .insert({ debate_id: id, user_id: req.user!.sub, option_index: optionIndex })
