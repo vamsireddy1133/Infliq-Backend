@@ -70,17 +70,18 @@ export const registerSchema = z
     phone: z.string().min(6).max(32).optional(),
     otp: z.string().min(4).max(8).optional(),
     verificationToken: z.string().min(16).max(128).optional(),
+    firebaseIdToken: z.string().min(20).optional(),
     password: strongPasswordValidator,
     confirmPassword: z.string().min(8).max(128).optional(),
     name: z.string().min(1).max(120).optional(),
     deviceName: z.string().max(120).optional(),
     deviceType: z.enum(['web', 'ios', 'android']).default('web'),
   })
-  .refine((d) => Boolean(d.email || d.phone), {
-    message: 'Either email or mobile number (phone) is required',
+  .refine((d) => Boolean(d.email || d.phone || d.firebaseIdToken), {
+    message: 'Either email, mobile number (phone), or firebaseIdToken is required',
   })
-  .refine((d) => Boolean(d.otp || d.verificationToken), {
-    message: 'OTP verification is required to register',
+  .refine((d) => Boolean(d.otp || d.verificationToken || d.firebaseIdToken), {
+    message: 'OTP verification or firebaseIdToken is required to register',
     path: ['otp'],
   })
   .refine((d) => !d.confirmPassword || d.password === d.confirmPassword, {

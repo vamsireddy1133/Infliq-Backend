@@ -307,7 +307,7 @@ export const authController = {
       const data = registerSchema.parse(req.body);
       const normalizedEmail = data.email ? data.email.trim().toLowerCase() : undefined;
       const rawPhone = data.phone ? data.phone.trim() : undefined;
-      const normalizedPhone = rawPhone ? normalizePhone(rawPhone) : undefined;
+      let normalizedPhone = rawPhone ? normalizePhone(rawPhone) : undefined;
       const normalizedUsername = data.username.trim().toLowerCase();
 
       // Multi-account rule: username is globally unique; email & phone allow up to 5 accounts each
@@ -325,6 +325,21 @@ export const authController = {
           );
         }
       }
+
+      let phoneVerified = false;
+      let emailVerified = false;
+
+      if (data.firebaseIdToken) {
+        // Real-time Firebase Phone Auth verification
+        const fb = await verifyFirebasePhoneToken(data.firebaseIdToken);
+        const fbPhone = normalizePhone(fb.phoneNumber);
+        if (normalizedPhone && fbPhone !== normalizedPhone) {
+          throw new HttpError(400, 'Phone number does not match Firebase verification token', 'PHONE_MISMATCH');
+        }
+        normalizedPhone = fbPhone;
+        phoneVerified = true;
+      }
+
       if (normalizedPhone) {
         const phoneCount = await AuthModel.countByPhone(normalizedPhone);
         if (phoneCount >= MAX_ACCOUNTS_PER_CONTACT) {
@@ -336,19 +351,21 @@ export const authController = {
         }
       }
 
-      // Accept OTP verified against either raw phone input, normalized E.164 phone, or email
-      const otpTarget = normalizedPhone || normalizedEmail!;
-      try {
-        await verifyAndConsumeOtp('register', otpTarget, data.otp, data.verificationToken);
-      } catch (err) {
-        if (normalizedEmail && normalizedPhone && normalizedEmail !== otpTarget) {
-          await verifyAndConsumeOtp('register', normalizedEmail, data.otp, data.verificationToken);
-        } else {
-          throw err;
+      if (!data.firebaseIdToken) {
+        // Accept OTP verified against either raw phone input, normalized E.164 phone, or email
+        const otpTarget = normalizedPhone || normalizedEmail!;
+        try {
+          await verifyAndConsumeOtp('register', otpTarget, data.otp, data.verificationToken);
+        } catch (err) {
+          if (normalizedEmail && normalizedPhone && normalizedEmail !== otpTarget) {
+            await verifyAndConsumeOtp('register', normalizedEmail, data.otp, data.verificationToken);
+          } else {
+            throw err;
+          }
         }
+        phoneVerified = Boolean(normalizedPhone);
+        emailVerified = !normalizedPhone && Boolean(normalizedEmail);
       }
-      const phoneVerified = Boolean(normalizedPhone);
-      const emailVerified = !normalizedPhone && Boolean(normalizedEmail);
 
       const passwordHash = await bcrypt.hash(data.password, 12);
       const user = await AuthModel.createUser({
