@@ -422,6 +422,9 @@ export const postController = {
           author: post.is_anonymous ? null : summaries.get(String(post.author_id)) || null,
           taggedUsers: taggedIds.map((id) => summaries.get(id)).filter(Boolean),
           media,
+          hideLikeCount: Boolean(post.hide_like_count),
+          hideShareCount: Boolean(post.hide_share_count),
+          commentsDisabled: Boolean(post.comments_disabled),
         },
       });
     } catch (err) {
@@ -469,7 +472,15 @@ export const postController = {
           .catch((err) => logger.error('Failed to re-publish unarchived post', { postId: updated.id, error: err.message }));
       }
 
-      res.json({ success: true, post: updated });
+      res.json({
+        success: true,
+        post: {
+          ...updated,
+          hideLikeCount: Boolean(updated.hide_like_count),
+          hideShareCount: Boolean(updated.hide_share_count),
+          commentsDisabled: Boolean(updated.comments_disabled),
+        },
+      });
     } catch (err) {
       next(err);
     }
