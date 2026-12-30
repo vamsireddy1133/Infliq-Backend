@@ -157,7 +157,17 @@ export const opsController = {
 
   async createBanner(req: Request, res: Response, next: NextFunction) {
     try {
-      const b = bannerSchema.parse(req.body);
+      const raw = req.body || {};
+      const normalized = {
+        ...raw,
+        message: raw.message ?? raw.subtitle ?? '',
+        ctaUrl: raw.ctaUrl ?? raw.actionUrl ?? '',
+        isActive: raw.isActive !== undefined ? raw.isActive : raw.active !== undefined ? raw.active : true,
+        platform:
+          raw.platform ??
+          (raw.placement === 'web' || raw.placement === 'mobile' || raw.placement === 'all' ? raw.placement : 'all'),
+      };
+      const b = bannerSchema.parse(normalized);
       const [created] = await db('app_banners')
         .insert({
           title: b.title,
@@ -182,7 +192,17 @@ export const opsController = {
   async updateBanner(req: Request, res: Response, next: NextFunction) {
     try {
       const id = assertUuid(req.params.id, 'bannerId');
-      const b = bannerSchema.partial().parse(req.body);
+      const raw = req.body || {};
+      const normalized = {
+        ...raw,
+        ...(raw.message === undefined && raw.subtitle !== undefined ? { message: raw.subtitle } : {}),
+        ...(raw.ctaUrl === undefined && raw.actionUrl !== undefined ? { ctaUrl: raw.actionUrl } : {}),
+        ...(raw.isActive === undefined && raw.active !== undefined ? { isActive: raw.active } : {}),
+        ...(raw.platform === undefined && (raw.placement === 'web' || raw.placement === 'mobile' || raw.placement === 'all')
+          ? { platform: raw.placement }
+          : {}),
+      };
+      const b = bannerSchema.partial().parse(normalized);
       const fields: Record<string, unknown> = { updated_at: db.fn.now() };
       if (b.title !== undefined) fields.title = b.title;
       if (b.message !== undefined) fields.message = b.message;

@@ -1107,57 +1107,738 @@ export const openApiSpec = {
     '/api/engagement/activity': { get: { tags: ['Engagement'], summary: 'User activity history (Tools -> Your activity)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
     '/api/engagement/reports': { post: { tags: ['Engagement'], summary: 'Report abusive post, comment, or user', security: [{ bearerAuth: [] }], responses: { '201': { description: 'Created' } } } },
     // Admin Service (Service #7 — full INFLIQ Admin Console at infliq-admin.vercel.app)
-    '/api/admin/bootstrap': { post: { tags: ['Admin'], summary: 'Create initial super_admin (only when 0 admins exist)', responses: { '201': { description: 'Created' } } } },
-    '/api/admin/login': { post: { tags: ['Admin'], summary: 'Admin login (isolated ADMIN_JWT_SECRET)', responses: { '200': { description: 'OK' } } } },
-    '/api/admin/register': { post: { tags: ['Admin'], 'x-new': true, summary: 'Register new admin/workspace account', responses: { '201': { description: 'Created' } } } },
-    '/api/admin/recover-password': { post: { tags: ['Admin'], 'x-new': true, summary: 'Request admin password recovery link', responses: { '200': { description: 'OK' } } } },
-    '/api/admin/unlock': { post: { tags: ['Admin'], 'x-new': true, summary: 'Unlock Admin Lock Screen with password', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Unlocked' } } } },
+    '/api/admin/bootstrap': {
+      post: {
+        tags: ['Admin'],
+        summary: 'Create initial super_admin (only when 0 admins exist; requires x-bootstrap-secret header in production)',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['email', 'name', 'password'],
+                properties: {
+                  email: { type: 'string', format: 'email', example: 'admin@infliq.in' },
+                  name: { type: 'string', example: 'Super Admin' },
+                  password: { type: 'string', minLength: 8, example: 'Admin@2026' },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          '201': {
+            description: 'Created',
+            content: { 'application/json': { example: { success: true, admin: { id: 'uuid', email: 'admin@infliq.in', name: 'Super Admin', role: 'super_admin' }, accessToken: 'jwt...' } } },
+          },
+        },
+      },
+    },
+    '/api/admin/login': {
+      post: {
+        tags: ['Admin'],
+        summary: 'Admin login (isolated ADMIN_JWT_SECRET)',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['email', 'password'],
+                properties: {
+                  email: { type: 'string', format: 'email', example: 'admin@infliq.in' },
+                  password: { type: 'string', example: 'Admin@2026' },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          '200': {
+            description: 'OK',
+            content: { 'application/json': { example: { success: true, admin: { id: 'uuid', email: 'admin@infliq.in', name: 'INFLIQ Admin', role: 'super_admin' }, accessToken: 'jwt...' } } },
+          },
+        },
+      },
+    },
+    '/api/admin/register': {
+      post: {
+        tags: ['Admin'],
+        'x-new': true,
+        summary: 'Register new admin/workspace account',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['name', 'email', 'password'],
+                properties: {
+                  name: { type: 'string', minLength: 2, maxLength: 120, example: 'Moderator Name' },
+                  email: { type: 'string', format: 'email', example: 'mod@infliq.in' },
+                  password: { type: 'string', minLength: 8, maxLength: 128, example: 'StrongPass@2026' },
+                  workspace: { type: 'string', maxLength: 120, default: 'INFLIQ Global', example: 'INFLIQ Global' },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          '201': {
+            description: 'Created',
+            content: { 'application/json': { example: { success: true, admin: { id: 'uuid', email: 'mod@infliq.in', name: 'Moderator Name', role: 'moderator', workspace: 'INFLIQ Global', location: 'Hyderabad, IN' }, accessToken: 'jwt...' } } },
+          },
+        },
+      },
+    },
+    '/api/admin/recover-password': {
+      post: {
+        tags: ['Admin'],
+        'x-new': true,
+        summary: 'Request admin password recovery link',
+        requestBody: {
+          required: true,
+          content: { 'application/json': { schema: { type: 'object', required: ['email'], properties: { email: { type: 'string', format: 'email', example: 'admin@infliq.in' } } } } },
+        },
+        responses: {
+          '200': {
+            description: 'OK',
+            content: { 'application/json': { example: { success: true, message: 'If an admin account exists for that email, recovery instructions have been sent.' } } },
+          },
+        },
+      },
+    },
+    '/api/admin/unlock': {
+      post: {
+        tags: ['Admin'],
+        'x-new': true,
+        summary: 'Unlock Admin Lock Screen with password',
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: { 'application/json': { schema: { type: 'object', required: ['password'], properties: { password: { type: 'string', example: 'Admin@2026' } } } } },
+        },
+        responses: {
+          '200': { description: 'Unlocked', content: { 'application/json': { example: { success: true, unlocked: true } } } },
+        },
+      },
+    },
     '/api/admin/me': {
-      get: { tags: ['Admin'], 'x-new': true, summary: 'Get current Admin Profile (name, email, role, workspace, location)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
-      patch: { tags: ['Admin'], 'x-new': true, summary: 'Update Admin Profile (name, location, workspace)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Updated' } } },
+      get: {
+        tags: ['Admin'],
+        'x-new': true,
+        summary: 'Get current Admin Profile (name, email, role, workspace, location)',
+        security: [{ bearerAuth: [] }],
+        responses: {
+          '200': {
+            description: 'OK',
+            content: { 'application/json': { example: { success: true, admin: { id: 'uuid', name: 'INFLIQ Admin', email: 'admin@infliq.in', role: 'super_admin', workspace: 'INFLIQ Global', location: 'Hyderabad, IN', lastLoginAt: '2026-12-30T07:00:00Z' } } } },
+          },
+        },
+      },
+      patch: {
+        tags: ['Admin'],
+        'x-new': true,
+        summary: 'Update Admin Profile (name, location, workspace)',
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                properties: {
+                  name: { type: 'string', minLength: 2, maxLength: 120, example: 'Vamsi Admin' },
+                  location: { type: 'string', maxLength: 120, example: 'Hyderabad, IN' },
+                  workspace: { type: 'string', maxLength: 120, example: 'INFLIQ Global' },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          '200': {
+            description: 'Updated',
+            content: { 'application/json': { example: { success: true, admin: { id: 'uuid', name: 'Vamsi Admin', email: 'admin@infliq.in', role: 'super_admin', workspace: 'INFLIQ Global', location: 'Hyderabad, IN' } } } },
+          },
+        },
+      },
     },
-    '/api/admin/workspaces': { get: { tags: ['Admin'], 'x-new': true, summary: 'List Admin Tenant Workspaces', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
-    '/api/admin/search': { get: { tags: ['Admin'], 'x-new': true, summary: 'Admin global search across creators, posts & invoices (?q=...)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
-    '/api/admin/notifications': { get: { tags: ['Admin'], 'x-new': true, summary: 'List Admin Console notifications + unreadCount', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
-    '/api/admin/notifications/read-all': { patch: { tags: ['Admin'], 'x-new': true, summary: 'Mark all Admin notifications as read', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
-    '/api/admin/dashboard': { get: { tags: ['Admin'], summary: 'Full Admin Dashboard KPIs, engagement series, top cities, traffic sources & latest transactions (?period=week|month|year)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+    '/api/admin/workspaces': {
+      get: {
+        tags: ['Admin'],
+        'x-new': true,
+        summary: 'List Admin Tenant Workspaces',
+        security: [{ bearerAuth: [] }],
+        responses: {
+          '200': {
+            description: 'OK',
+            content: { 'application/json': { example: { success: true, workspaces: [{ id: 'infliq-global', name: 'INFLIQ Global', region: 'Global' }] } } },
+          },
+        },
+      },
+    },
+    '/api/admin/search': {
+      get: {
+        tags: ['Admin'],
+        'x-new': true,
+        summary: 'Admin global search across creators, posts & invoices (?q=...)',
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'q', in: 'query', required: false, schema: { type: 'string', example: 'creator' } }],
+        responses: {
+          '200': {
+            description: 'OK',
+            content: { 'application/json': { example: { success: true, query: 'creator', creators: [], posts: [], invoices: [] } } },
+          },
+        },
+      },
+    },
+    '/api/admin/notifications': {
+      get: {
+        tags: ['Admin'],
+        'x-new': true,
+        summary: 'List Admin Console notifications + unreadCount',
+        security: [{ bearerAuth: [] }],
+        responses: {
+          '200': {
+            description: 'OK',
+            content: { 'application/json': { example: { success: true, unreadCount: 2, notifications: [{ id: 'uuid', title: 'New verification request', is_read: false, created_at: '2026-12-30T07:00:00Z' }] } } },
+          },
+        },
+      },
+    },
+    '/api/admin/notifications/read-all': {
+      patch: {
+        tags: ['Admin'],
+        'x-new': true,
+        summary: 'Mark all Admin notifications as read',
+        security: [{ bearerAuth: [] }],
+        responses: {
+          '200': { description: 'OK', content: { 'application/json': { example: { success: true, unreadCount: 0 } } } },
+        },
+      },
+    },
+    '/api/admin/dashboard': {
+      get: {
+        tags: ['Admin'],
+        summary: 'Full Admin Dashboard KPIs, engagement series, top cities, traffic sources & latest transactions (?period=week|month|year)',
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'period', in: 'query', schema: { type: 'string', enum: ['week', 'month', 'year'], default: 'year' } }],
+        responses: {
+          '200': {
+            description: 'OK',
+            content: {
+              'application/json': {
+                example: {
+                  success: true,
+                  period: 'year',
+                  kpis: { totalUsers: 120, activeCreators: 85, monthlyRevenue: 49900, revenueGoalPercent: 76, liveRoomsCount: 2, openReportsCount: 4, flaggedPostsCount: 6 },
+                  engagementSeries: [{ label: 'Jan', feed: 42, videos: 28, subscriptions: 18 }],
+                  topCities: [{ city: 'Hyderabad, IN', creators: 120, growthPercent: 24.5 }],
+                  trafficSources: [{ module: 'Feed & Stories', percent: 42 }],
+                  platformActivity: [],
+                  latestTransactions: [],
+                },
+              },
+            },
+          },
+        },
+      },
+    },
     '/api/admin/users': {
-      get: { tags: ['Admin'], summary: 'List users & creators', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
-      post: { tags: ['Admin'], 'x-new': true, summary: 'Add new INFLIQ Creator account (modal)', security: [{ bearerAuth: [] }], responses: { '201': { description: 'Created' } } },
+      get: {
+        tags: ['Admin'],
+        summary: 'List users & creators (?limit=50&offset=0)',
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: 'limit', in: 'query', schema: { type: 'integer', default: 50, maximum: 200 } },
+          { name: 'offset', in: 'query', schema: { type: 'integer', default: 0 } },
+        ],
+        responses: {
+          '200': {
+            description: 'OK',
+            content: {
+              'application/json': {
+                example: {
+                  success: true,
+                  users: [{ id: 'uuid', username: 'alex', name: 'Alex', email: 'alex@infliq.in', account_status: 'active', is_verified: false, created_at: '2026-12-30T07:00:00Z' }],
+                },
+              },
+            },
+          },
+        },
+      },
+      post: {
+        tags: ['Admin'],
+        'x-new': true,
+        summary: 'Add new INFLIQ Creator account (modal)',
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['name', 'username', 'email'],
+                properties: {
+                  name: { type: 'string', minLength: 2, maxLength: 120, example: 'Aarav Sharma' },
+                  username: { type: 'string', minLength: 3, maxLength: 40, example: 'aarav_creates' },
+                  email: { type: 'string', format: 'email', example: 'aarav@infliq.in' },
+                  plan: { type: 'string', default: 'Creator Pro', example: 'Creator Pro' },
+                  region: { type: 'string', default: 'Hyderabad, IN', example: 'Hyderabad, IN' },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          '201': {
+            description: 'Created',
+            content: { 'application/json': { example: { success: true, creator: { username: 'aarav_creates', name: 'Aarav Sharma', email: 'aarav@infliq.in', plan: 'Creator Pro', region: 'Hyderabad, IN', status: 'active' } } } },
+          },
+        },
+      },
     },
-    '/api/admin/users/{id}': { delete: { tags: ['Admin'], 'x-new': true, summary: 'Delete / ban user account', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Deleted' } } } },
-    '/api/admin/users/{id}/status': { post: { tags: ['Admin'], summary: 'Update user status (active|suspended|banned)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
-    '/api/admin/users/{id}/verification': { post: { tags: ['Admin'], summary: 'Toggle user verified badge', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
-    '/api/admin/verification-requests': { get: { tags: ['Admin'], summary: 'List pending verification badge applications', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
-    '/api/admin/verification-requests/{id}/review': { post: { tags: ['Admin'], summary: 'Approve or reject verification application', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
-    '/api/admin/moderation/posts': { get: { tags: ['Admin'], 'x-new': true, summary: 'List Feed, Buzz & Stories moderation queue (?status=all|published|flagged|removed)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
-    '/api/admin/moderation/posts/{id}': { patch: { tags: ['Admin'], 'x-new': true, summary: 'Moderate post (action: approve|flag|remove)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Updated' } } } },
-    '/api/admin/posts/{id}/remove': { post: { tags: ['Admin'], summary: 'Remove abusive post', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
-    '/api/admin/reports': { get: { tags: ['Admin'], summary: 'Moderation queue', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
-    '/api/admin/reports/{id}': { post: { tags: ['Admin'], summary: 'Resolve or dismiss report', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
-    '/api/admin/videos': { get: { tags: ['Admin'], 'x-new': true, summary: 'List Shorts & Vision hub items with reviewStatus & isFeatured', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
-    '/api/admin/videos/{id}': { patch: { tags: ['Admin'], 'x-new': true, summary: 'Approve/Reject video or toggle Featured flag', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Updated' } } } },
-    '/api/admin/live-streams': { get: { tags: ['Admin'], 'x-new': true, summary: 'List LiveKit active & ended streams with telemetry', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
-    '/api/admin/live-streams/{id}/terminate': { post: { tags: ['Admin'], 'x-new': true, summary: 'Terminate an active live stream', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Terminated' } } } },
-    '/api/admin/events': { get: { tags: ['Admin'], 'x-new': true, summary: 'List Global Pulse events with Published/Draft status', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
-    '/api/admin/events/{id}/status': { patch: { tags: ['Admin'], 'x-new': true, summary: 'Toggle event Published / Draft status', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Updated' } } } },
-    '/api/admin/hashtags': { get: { tags: ['Admin'], 'x-new': true, summary: 'List trending hashtags with pinnedToExplore flag', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
-    '/api/admin/hashtags/{tag}/pin': { patch: { tags: ['Admin'], 'x-new': true, summary: 'Pin or unpin hashtag to Explore', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Updated' } } } },
-    '/api/admin/communities': { get: { tags: ['Admin'], 'x-new': true, summary: 'List Communities Directory with verified status', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
-    '/api/admin/communities/{id}/verify': { patch: { tags: ['Admin'], 'x-new': true, summary: 'Toggle community Verified badge', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Updated' } } } },
-    '/api/admin/billing/plans': { get: { tags: ['Admin'], 'x-new': true, summary: 'List Subscription Plans + MRR & Renewal summary', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
-    '/api/admin/billing/plans/{id}': { patch: { tags: ['Admin'], 'x-new': true, summary: 'Configure / update Subscription Plan tier', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Updated' } } } },
-    '/api/admin/billing/invoices': { get: { tags: ['Admin'], 'x-new': true, summary: 'List Invoices & Creator Payouts (?status=all|paid|pending|refund)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
-    '/api/admin/billing/invoices/{id}/status': { patch: { tags: ['Admin'], 'x-new': true, summary: 'Mark invoice Paid or Refund', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Updated' } } } },
+    '/api/admin/users/{id}': {
+      delete: {
+        tags: ['Admin'],
+        'x-new': true,
+        summary: 'Delete / ban user account',
+        security: [{ bearerAuth: [] }],
+        responses: { '200': { description: 'Deleted', content: { 'application/json': { example: { success: true, deleted: true, userId: 'uuid' } } } } },
+      },
+    },
+    '/api/admin/users/{id}/status': {
+      post: {
+        tags: ['Admin'],
+        summary: 'Update user status (lowercase: active|suspended|banned)',
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['status'],
+                properties: {
+                  status: { type: 'string', enum: ['active', 'suspended', 'banned'], example: 'suspended' },
+                  reason: { type: 'string', maxLength: 300, example: 'Spam activity' },
+                },
+              },
+            },
+          },
+        },
+        responses: { '200': { description: 'OK', content: { 'application/json': { example: { success: true, user: { id: 'uuid', account_status: 'suspended' } } } } } },
+      },
+    },
+    '/api/admin/users/{id}/verification': {
+      post: {
+        tags: ['Admin'],
+        summary: 'Toggle user verified badge',
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: { 'application/json': { schema: { type: 'object', required: ['isVerified'], properties: { isVerified: { type: 'boolean', example: true } } } } },
+        },
+        responses: { '200': { description: 'OK', content: { 'application/json': { example: { success: true, user: { id: 'uuid', is_verified: true } } } } } },
+      },
+    },
+    '/api/admin/verification-requests': {
+      get: {
+        tags: ['Admin'],
+        summary: 'List verification badge applications (?status=pending|approved|rejected)',
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'status', in: 'query', schema: { type: 'string', enum: ['pending', 'approved', 'rejected'], default: 'pending' } }],
+        responses: {
+          '200': {
+            description: 'OK',
+            content: {
+              'application/json': {
+                example: {
+                  success: true,
+                  requests: [{ id: 'uuid', user_id: 'uuid', username: 'alex', full_name: 'Alex', category: 'Creator', status: 'pending', created_at: '2026-12-30T07:00:00Z' }],
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    '/api/admin/verification-requests/{id}/review': {
+      post: {
+        tags: ['Admin'],
+        summary: 'Approve or reject verification application (lowercase: approved|rejected)',
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['status'],
+                properties: {
+                  status: { type: 'string', enum: ['approved', 'rejected'], example: 'approved' },
+                  reviewNote: { type: 'string', maxLength: 500, example: 'Identity verified via ID proof' },
+                },
+              },
+            },
+          },
+        },
+        responses: { '200': { description: 'OK', content: { 'application/json': { example: { success: true, request: { id: 'uuid', status: 'approved', review_note: 'Identity verified via ID proof' } } } } } },
+      },
+    },
+    '/api/admin/moderation/posts': {
+      get: {
+        tags: ['Admin'],
+        'x-new': true,
+        summary: 'List Feed, Buzz & Stories moderation queue (?status=all|published|flagged|removed)',
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'status', in: 'query', schema: { type: 'string', enum: ['all', 'published', 'flagged', 'removed'], default: 'all' } }],
+        responses: {
+          '200': {
+            description: 'OK',
+            content: { 'application/json': { example: { success: true, flaggedCount: 2, posts: [{ id: 'uuid', type: 'post', caption: 'Sample post', moderationStatus: 'published' }] } } },
+          },
+        },
+      },
+    },
+    '/api/admin/moderation/posts/{id}': {
+      patch: {
+        tags: ['Admin'],
+        'x-new': true,
+        summary: 'Moderate post (lowercase action: approve|flag|remove)',
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['action'],
+                properties: {
+                  action: { type: 'string', enum: ['approve', 'flag', 'remove'], example: 'flag' },
+                  reason: { type: 'string', maxLength: 300, example: 'Under review' },
+                },
+              },
+            },
+          },
+        },
+        responses: { '200': { description: 'Updated', content: { 'application/json': { example: { success: true, postId: 'uuid', status: 'flagged' } } } } },
+      },
+    },
+    '/api/admin/posts/{id}/remove': {
+      post: {
+        tags: ['Admin'],
+        summary: 'Remove abusive post',
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: false,
+          content: { 'application/json': { schema: { type: 'object', properties: { reason: { type: 'string', maxLength: 300, example: 'Policy violation' } } } } },
+        },
+        responses: { '200': { description: 'OK', content: { 'application/json': { example: { success: true, removed: true } } } } },
+      },
+    },
+    '/api/admin/reports': {
+      get: {
+        tags: ['Admin'],
+        summary: 'Moderation reports queue (?status=open|resolved|dismissed)',
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'status', in: 'query', schema: { type: 'string', enum: ['open', 'resolved', 'dismissed'], default: 'open' } }],
+        responses: {
+          '200': {
+            description: 'OK',
+            content: {
+              'application/json': {
+                example: {
+                  success: true,
+                  reports: [{ id: 'uuid', target_type: 'post', target_id: 'uuid', reason: 'spam', status: 'open', created_at: '2026-12-30T07:00:00Z' }],
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    '/api/admin/reports/{id}': {
+      post: {
+        tags: ['Admin'],
+        summary: 'Resolve or dismiss report (lowercase: open|resolved|dismissed)',
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: { 'application/json': { schema: { type: 'object', required: ['status'], properties: { status: { type: 'string', enum: ['open', 'resolved', 'dismissed'], example: 'resolved' } } } } },
+        },
+        responses: { '200': { description: 'OK', content: { 'application/json': { example: { success: true, report: { id: 'uuid', status: 'resolved' } } } } } },
+      },
+    },
+    '/api/admin/videos': {
+      get: {
+        tags: ['Admin'],
+        'x-new': true,
+        summary: 'List Shorts & Vision hub items with reviewStatus & isFeatured',
+        security: [{ bearerAuth: [] }],
+        responses: {
+          '200': {
+            description: 'OK',
+            content: { 'application/json': { example: { success: true, videos: [{ id: 'uuid', type: 'vision', title: 'Documentary', reviewStatus: 'approved', isFeatured: true }] } } },
+          },
+        },
+      },
+    },
+    '/api/admin/videos/{id}': {
+      patch: {
+        tags: ['Admin'],
+        'x-new': true,
+        summary: 'Approve/Reject video or toggle Featured flag (lowercase: approved|pending|rejected)',
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                properties: {
+                  reviewStatus: { type: 'string', enum: ['approved', 'pending', 'rejected'], example: 'approved' },
+                  isFeatured: { type: 'boolean', example: true },
+                },
+              },
+            },
+          },
+        },
+        responses: { '200': { description: 'Updated', content: { 'application/json': { example: { success: true, videoId: 'uuid', reviewStatus: 'approved', isFeatured: true } } } } },
+      },
+    },
+    '/api/admin/live-streams': {
+      get: {
+        tags: ['Admin'],
+        'x-new': true,
+        summary: 'List LiveKit active & ended streams with telemetry',
+        security: [{ bearerAuth: [] }],
+        responses: {
+          '200': { description: 'OK', content: { 'application/json': { example: { success: true, streams: [{ id: 'uuid', title: 'Creator Live', status: 'live', viewers_count: 142, bitrate: '4500 kbps' }] } } } },
+        },
+      },
+    },
+    '/api/admin/live-streams/{id}/terminate': {
+      post: {
+        tags: ['Admin'],
+        'x-new': true,
+        summary: 'Terminate an active live stream',
+        security: [{ bearerAuth: [] }],
+        responses: { '200': { description: 'Terminated', content: { 'application/json': { example: { success: true, stream: { id: 'uuid', status: 'ended', viewers_count: 0 } } } } } },
+      },
+    },
+    '/api/admin/events': {
+      get: {
+        tags: ['Admin'],
+        'x-new': true,
+        summary: 'List Global Pulse events with published/draft status',
+        security: [{ bearerAuth: [] }],
+        responses: {
+          '200': { description: 'OK', content: { 'application/json': { example: { success: true, events: [{ id: 'uuid', title: 'Creator Summit', city: 'Hyderabad', status: 'published' }] } } } },
+        },
+      },
+    },
+    '/api/admin/events/{id}/status': {
+      patch: {
+        tags: ['Admin'],
+        'x-new': true,
+        summary: 'Toggle event status (lowercase: published|draft)',
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: { 'application/json': { schema: { type: 'object', required: ['status'], properties: { status: { type: 'string', enum: ['published', 'draft'], example: 'published' } } } } },
+        },
+        responses: { '200': { description: 'Updated', content: { 'application/json': { example: { success: true, eventId: 'uuid', status: 'published' } } } } },
+      },
+    },
+    '/api/admin/hashtags': {
+      get: {
+        tags: ['Admin'],
+        'x-new': true,
+        summary: 'List trending hashtags with pinnedToExplore flag',
+        security: [{ bearerAuth: [] }],
+        responses: {
+          '200': { description: 'OK', content: { 'application/json': { example: { success: true, hashtags: [{ rank: 1, tag: 'infliq', postsCount: 240, pinnedToExplore: true }] } } } },
+        },
+      },
+    },
+    '/api/admin/hashtags/{tag}/pin': {
+      patch: {
+        tags: ['Admin'],
+        'x-new': true,
+        summary: 'Pin or unpin hashtag to Explore',
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: { 'application/json': { schema: { type: 'object', required: ['pinnedToExplore'], properties: { pinnedToExplore: { type: 'boolean', example: true } } } } },
+        },
+        responses: { '200': { description: 'Updated', content: { 'application/json': { example: { success: true, tag: 'infliq', pinnedToExplore: true } } } } },
+      },
+    },
+    '/api/admin/communities': {
+      get: {
+        tags: ['Admin'],
+        'x-new': true,
+        summary: 'List Communities Directory with verified status',
+        security: [{ bearerAuth: [] }],
+        responses: {
+          '200': { description: 'OK', content: { 'application/json': { example: { success: true, communities: [{ id: 'uuid', name: 'Filmmakers India', membersCount: 320, isVerified: true }] } } } },
+        },
+      },
+    },
+    '/api/admin/communities/{id}/verify': {
+      patch: {
+        tags: ['Admin'],
+        'x-new': true,
+        summary: 'Toggle community Verified badge',
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: { 'application/json': { schema: { type: 'object', required: ['isVerified'], properties: { isVerified: { type: 'boolean', example: true } } } } },
+        },
+        responses: { '200': { description: 'Updated', content: { 'application/json': { example: { success: true, communityId: 'uuid', isVerified: true } } } } },
+      },
+    },
+    '/api/admin/billing/plans': {
+      get: {
+        tags: ['Admin'],
+        'x-new': true,
+        summary: 'List Subscription Plans + MRR & Renewal summary',
+        security: [{ bearerAuth: [] }],
+        responses: {
+          '200': {
+            description: 'OK',
+            content: {
+              'application/json': {
+                example: {
+                  success: true,
+                  summary: { totalActiveSubscribers: 420, combinedMrr: 209580, renewalRate: 98.4 },
+                  plans: [{ id: 'uuid', name: 'Creator Pro', price_monthly: 499, is_popular: true, active: true, subscribers_count: 280, features: ['Verified badge', 'Analytics'] }],
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    '/api/admin/billing/plans/{id}': {
+      patch: {
+        tags: ['Admin'],
+        'x-new': true,
+        summary: 'Configure / update Subscription Plan tier',
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                properties: {
+                  name: { type: 'string', minLength: 2, maxLength: 100, example: 'Creator Pro' },
+                  priceMonthly: { type: 'integer', minimum: 0, example: 499 },
+                  isPopular: { type: 'boolean', example: true },
+                  features: { type: 'array', items: { type: 'string' }, example: ['Verified badge', 'Priority support'] },
+                  active: { type: 'boolean', example: true },
+                },
+              },
+            },
+          },
+        },
+        responses: { '200': { description: 'Updated', content: { 'application/json': { example: { success: true, plan: { id: 'uuid', name: 'Creator Pro', price_monthly: 499, is_popular: true, active: true } } } } } },
+      },
+    },
+    '/api/admin/billing/invoices': {
+      get: {
+        tags: ['Admin'],
+        'x-new': true,
+        summary: 'List Invoices & Creator Payouts (?status=all|paid|pending|refund)',
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'status', in: 'query', schema: { type: 'string', enum: ['all', 'paid', 'pending', 'refund'], default: 'all' } }],
+        responses: {
+          '200': {
+            description: 'OK',
+            content: { 'application/json': { example: { success: true, invoices: [{ id: 'uuid', invoice_code: 'INV-1001', customer_name: 'Aarav', plan_name: 'Creator Pro', amount: 499, status: 'paid', issued_at: '2026-12-30T07:00:00Z' }] } } },
+          },
+        },
+      },
+    },
+    '/api/admin/billing/invoices/{id}/status': {
+      patch: {
+        tags: ['Admin'],
+        'x-new': true,
+        summary: 'Update invoice status (lowercase: paid|pending|refund)',
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: { 'application/json': { schema: { type: 'object', required: ['status'], properties: { status: { type: 'string', enum: ['paid', 'pending', 'refund'], example: 'paid' } } } } },
+        },
+        responses: { '200': { description: 'Updated', content: { 'application/json': { example: { success: true, invoice: { id: 'uuid', status: 'paid' } } } } } },
+      },
+    },
     '/api/admin/settings/feature-flags': {
-      get: { tags: ['Admin'], 'x-new': true, summary: 'Get the 5 Platform Feature Flags', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
-      patch: { tags: ['Admin'], 'x-new': true, summary: 'Toggle a Platform Feature Flag (key, enabled)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Updated' } } },
+      get: {
+        tags: ['Admin'],
+        'x-new': true,
+        summary: 'Get Platform Feature Flags',
+        security: [{ bearerAuth: [] }],
+        responses: {
+          '200': { description: 'OK', content: { 'application/json': { example: { success: true, flags: [{ key: 'ghost_notes', label: 'Ghost Notes', enabled: true }] } } } },
+        },
+      },
+      patch: {
+        tags: ['Admin'],
+        'x-new': true,
+        summary: 'Toggle a Platform Feature Flag (key, enabled)',
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['key', 'enabled'],
+                properties: {
+                  key: { type: 'string', minLength: 2, maxLength: 80, example: 'ghost_notes' },
+                  enabled: { type: 'boolean', example: true },
+                },
+              },
+            },
+          },
+        },
+        responses: { '200': { description: 'Updated', content: { 'application/json': { example: { success: true, flag: { key: 'ghost_notes', enabled: true } } } } } },
+      },
     },
-    '/api/admin/audit-logs': { get: { tags: ['Admin'], summary: 'Immutable admin audit logs', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+    '/api/admin/audit-logs': {
+      get: {
+        tags: ['Admin'],
+        summary: 'Immutable admin audit logs (?limit=50, max 200)',
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'limit', in: 'query', schema: { type: 'integer', default: 50, maximum: 200 } }],
+        responses: {
+          '200': {
+            description: 'OK',
+            content: { 'application/json': { example: { success: true, logs: [{ id: 'uuid', admin_id: 'uuid', action: 'user.status.updated', target_type: 'user', target_id: 'uuid', created_at: '2026-12-30T07:00:00Z' }] } } },
+          },
+        },
+      },
+    },
 
     // Admin Settings CMS CRUD (Privacy Policy, Terms of Use, Community Guidelines, FAQs, Help Topics, About INFLIQ)
     '/api/admin/content/policies': {
-      get: { tags: ['Admin'], 'x-new': true, summary: 'List all legal & policy documents (Privacy Policy, Terms of Use, Community Guidelines, Cookies, Licenses)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
+      get: {
+        tags: ['Admin'],
+        'x-new': true,
+        summary: 'List all legal & policy documents (Privacy Policy, Terms of Use, Community Guidelines, Cookies, Licenses, Child Safety, Account Deletion, Copyright, Refund)',
+        security: [{ bearerAuth: [] }],
+        responses: {
+          '200': {
+            description: 'OK',
+            content: { 'application/json': { example: { success: true, count: 9, policies: [{ id: 'uuid', slug: 'privacy-policy', title: 'Privacy Policy', subtitle: 'How we handle your data', content: '...', version: '1.0', effectiveDate: '2026-12-29', sortOrder: 1, isPublished: true }] } } },
+          },
+        },
+      },
       post: {
         tags: ['Admin'],
         'x-new': true,
@@ -1171,27 +1852,74 @@ export const openApiSpec = {
                 type: 'object',
                 required: ['slug', 'title', 'content'],
                 properties: {
-                  slug: { type: 'string', example: 'refund-policy' },
-                  title: { type: 'string', example: 'Refund Policy' },
-                  subtitle: { type: 'string', example: 'How refunds are processed' },
+                  slug: { type: 'string', pattern: '^[a-z0-9-]+$', example: 'creator-monetization-policy' },
+                  title: { type: 'string', minLength: 2, maxLength: 160, example: 'Creator Monetization Policy' },
+                  subtitle: { type: 'string', maxLength: 255, example: 'Payout rules and eligibility' },
                   content: { type: 'string', example: 'Full policy text...' },
-                  version: { type: 'string', example: '1.0' },
-                  isPublished: { type: 'boolean', example: true },
+                  version: { type: 'string', maxLength: 32, default: '1.0', example: '1.0' },
+                  effectiveDate: { type: 'string', format: 'date', example: '2026-12-30' },
+                  sortOrder: { type: 'integer', default: 10, example: 10 },
+                  isPublished: { type: 'boolean', default: true, example: true },
                 },
               },
             },
           },
         },
-        responses: { '201': { description: 'Created' } },
+        responses: { '201': { description: 'Created', content: { 'application/json': { example: { success: true, policy: { id: 'uuid', slug: 'creator-monetization-policy', title: 'Creator Monetization Policy', version: '1.0', isPublished: true } } } } } },
       },
     },
     '/api/admin/content/policies/{slug}': {
-      get: { tags: ['Admin'], 'x-new': true, summary: 'Get a single legal/policy document by slug (e.g. privacy-policy, terms-of-use)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
-      patch: { tags: ['Admin'], 'x-new': true, summary: 'Update legal/policy document title, content, version, or publish status', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Updated' } } },
-      delete: { tags: ['Admin'], 'x-new': true, summary: 'Delete a legal/policy document by slug', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Deleted' } } },
+      get: {
+        tags: ['Admin'],
+        'x-new': true,
+        summary: 'Get a single legal/policy document by slug (e.g. privacy-policy, terms-of-use)',
+        security: [{ bearerAuth: [] }],
+        responses: { '200': { description: 'OK', content: { 'application/json': { example: { success: true, policy: { id: 'uuid', slug: 'privacy-policy', title: 'Privacy Policy', content: '...', version: '1.0', isPublished: true } } } } } },
+      },
+      patch: {
+        tags: ['Admin'],
+        'x-new': true,
+        summary: 'Update legal/policy document title, subtitle, content, version, effectiveDate, sortOrder, or isPublished',
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                properties: {
+                  title: { type: 'string', minLength: 2, maxLength: 160 },
+                  subtitle: { type: 'string', maxLength: 255 },
+                  content: { type: 'string' },
+                  version: { type: 'string', maxLength: 32 },
+                  effectiveDate: { type: 'string', format: 'date', example: '2026-12-30' },
+                  sortOrder: { type: 'integer', minimum: 0, maximum: 9999 },
+                  isPublished: { type: 'boolean' },
+                },
+              },
+            },
+          },
+        },
+        responses: { '200': { description: 'Updated', content: { 'application/json': { example: { success: true, policy: { id: 'uuid', slug: 'privacy-policy', version: '1.1', isPublished: true } } } } } },
+      },
+      delete: {
+        tags: ['Admin'],
+        'x-new': true,
+        summary: 'Delete a legal/policy document by slug',
+        security: [{ bearerAuth: [] }],
+        responses: { '200': { description: 'Deleted', content: { 'application/json': { example: { success: true, deleted: true, slug: 'refund-policy' } } } } },
+      },
     },
     '/api/admin/content/faqs': {
-      get: { tags: ['Admin'], 'x-new': true, summary: 'List all Settings FAQ items (Admin CRUD)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
+      get: {
+        tags: ['Admin'],
+        'x-new': true,
+        summary: 'List all Settings FAQ items (Admin CRUD)',
+        security: [{ bearerAuth: [] }],
+        responses: {
+          '200': { description: 'OK', content: { 'application/json': { example: { success: true, count: 5, faqs: [{ id: 'uuid', question: 'How do I verify my account?', category: 'Verification', answer: 'Open Settings -> Verified.', sortOrder: 1, isPublished: true }] } } } },
+        },
+      },
       post: {
         tags: ['Admin'],
         'x-new': true,
@@ -1205,48 +1933,318 @@ export const openApiSpec = {
                 type: 'object',
                 required: ['question', 'answer'],
                 properties: {
-                  question: { type: 'string', example: 'How do I verify my account?' },
-                  category: { type: 'string', example: 'Verification' },
-                  answer: { type: 'string', example: 'Open Settings -> Verified and submit your ID proof.' },
-                  sortOrder: { type: 'integer', example: 6 },
-                  isPublished: { type: 'boolean', example: true },
+                  question: { type: 'string', minLength: 3, maxLength: 255, example: 'How do I verify my account?' },
+                  category: { type: 'string', minLength: 2, maxLength: 120, default: 'General', example: 'Verification' },
+                  answer: { type: 'string', minLength: 3, example: 'Open Settings -> Verified and submit your ID proof.' },
+                  sortOrder: { type: 'integer', default: 10, example: 6 },
+                  isPublished: { type: 'boolean', default: true, example: true },
                 },
               },
             },
           },
         },
-        responses: { '201': { description: 'Created' } },
+        responses: { '201': { description: 'Created', content: { 'application/json': { example: { success: true, faq: { id: 'uuid', question: 'How do I verify my account?', category: 'Verification', answer: '...', sortOrder: 6, isPublished: true } } } } } },
       },
     },
     '/api/admin/content/faqs/{id}': {
-      patch: { tags: ['Admin'], 'x-new': true, summary: 'Update an FAQ item', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Updated' } } },
-      delete: { tags: ['Admin'], 'x-new': true, summary: 'Delete an FAQ item', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Deleted' } } },
+      patch: {
+        tags: ['Admin'],
+        'x-new': true,
+        summary: 'Update an FAQ item',
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                properties: {
+                  question: { type: 'string', minLength: 3, maxLength: 255 },
+                  category: { type: 'string', minLength: 2, maxLength: 120 },
+                  answer: { type: 'string', minLength: 3 },
+                  sortOrder: { type: 'integer' },
+                  isPublished: { type: 'boolean' },
+                },
+              },
+            },
+          },
+        },
+        responses: { '200': { description: 'Updated', content: { 'application/json': { example: { success: true, faq: { id: 'uuid', question: 'Updated question', isPublished: true } } } } } },
+      },
+      delete: {
+        tags: ['Admin'],
+        'x-new': true,
+        summary: 'Delete an FAQ item',
+        security: [{ bearerAuth: [] }],
+        responses: { '200': { description: 'Deleted', content: { 'application/json': { example: { success: true, deleted: true, id: 'uuid' } } } } },
+      },
     },
     '/api/admin/content/help-topics': {
-      get: { tags: ['Admin'], 'x-new': true, summary: 'List all Help Center support topics (Admin CRUD)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
-      post: { tags: ['Admin'], 'x-new': true, summary: 'Create a new Help Center topic', security: [{ bearerAuth: [] }], responses: { '201': { description: 'Created' } } },
+      get: {
+        tags: ['Admin'],
+        'x-new': true,
+        summary: 'List all Help Center support topics (Admin CRUD)',
+        security: [{ bearerAuth: [] }],
+        responses: {
+          '200': { description: 'OK', content: { 'application/json': { example: { success: true, count: 4, topics: [{ id: 'uuid', slug: 'account-security', title: 'Account Security', description: 'Protect your account', content: '...', sortOrder: 1, isPublished: true }] } } } },
+        },
+      },
+      post: {
+        tags: ['Admin'],
+        'x-new': true,
+        summary: 'Create a new Help Center topic',
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['slug', 'title', 'content'],
+                properties: {
+                  slug: { type: 'string', pattern: '^[a-z0-9-]+$', example: 'account-security' },
+                  title: { type: 'string', minLength: 2, maxLength: 160, example: 'Account Security' },
+                  description: { type: 'string', maxLength: 300, example: 'Protect your account with 2FA' },
+                  content: { type: 'string', example: 'Enable two-factor authentication in Settings -> Security.' },
+                  sortOrder: { type: 'integer', default: 10, example: 1 },
+                  isPublished: { type: 'boolean', default: true, example: true },
+                },
+              },
+            },
+          },
+        },
+        responses: { '201': { description: 'Created', content: { 'application/json': { example: { success: true, topic: { id: 'uuid', slug: 'account-security', title: 'Account Security', isPublished: true } } } } } },
+      },
     },
     '/api/admin/content/help-topics/{id}': {
-      patch: { tags: ['Admin'], 'x-new': true, summary: 'Update a Help Center topic by id or slug', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Updated' } } },
-      delete: { tags: ['Admin'], 'x-new': true, summary: 'Delete a Help Center topic by id or slug', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Deleted' } } },
+      patch: {
+        tags: ['Admin'],
+        'x-new': true,
+        summary: 'Update a Help Center topic by id or slug',
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                properties: {
+                  title: { type: 'string', minLength: 2, maxLength: 160 },
+                  description: { type: 'string', maxLength: 300 },
+                  content: { type: 'string' },
+                  sortOrder: { type: 'integer' },
+                  isPublished: { type: 'boolean' },
+                },
+              },
+            },
+          },
+        },
+        responses: { '200': { description: 'Updated', content: { 'application/json': { example: { success: true, topic: { id: 'uuid', slug: 'account-security', title: 'Account Security' } } } } } },
+      },
+      delete: {
+        tags: ['Admin'],
+        'x-new': true,
+        summary: 'Delete a Help Center topic by id or slug',
+        security: [{ bearerAuth: [] }],
+        responses: { '200': { description: 'Deleted', content: { 'application/json': { example: { success: true, deleted: true, id: 'account-security' } } } } },
+      },
     },
     '/api/admin/content/about': {
-      get: { tags: ['Admin'], 'x-new': true, summary: 'Get About INFLIQ banner, versions & support info', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
-      patch: { tags: ['Admin'], 'x-new': true, summary: 'Update About INFLIQ headline, description, supportEmail, webVersion & mobileVersion', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Updated' } } },
+      get: {
+        tags: ['Admin'],
+        'x-new': true,
+        summary: 'Get About INFLIQ banner, versions & support info',
+        security: [{ bearerAuth: [] }],
+        responses: {
+          '200': {
+            description: 'OK',
+            content: {
+              'application/json': {
+                example: {
+                  success: true,
+                  about: { headline: 'A place to connect and create.', description: 'Share what inspires you...', supportEmail: 'support@infliq.app', websiteUrl: 'https://infliq.in', webVersion: 'V.01', mobileVersion: '1.0.0', updatedAt: '2026-12-30T07:00:00Z' },
+                },
+              },
+            },
+          },
+        },
+      },
+      patch: {
+        tags: ['Admin'],
+        'x-new': true,
+        summary: 'Update About INFLIQ headline, description, supportEmail, websiteUrl, webVersion & mobileVersion',
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                properties: {
+                  headline: { type: 'string', minLength: 2, maxLength: 200, example: 'A place to connect and create.' },
+                  description: { type: 'string', minLength: 2 },
+                  supportEmail: { type: 'string', format: 'email', example: 'support@infliq.app' },
+                  websiteUrl: { type: 'string', format: 'uri', example: 'https://infliq.in' },
+                  webVersion: { type: 'string', maxLength: 32, example: 'V.02' },
+                  mobileVersion: { type: 'string', maxLength: 32, example: '1.0.1' },
+                },
+              },
+            },
+          },
+        },
+        responses: { '200': { description: 'Updated', content: { 'application/json': { example: { success: true, about: { headline: 'A place to connect and create.', webVersion: 'V.02', mobileVersion: '1.0.1' } } } } } },
+      },
     },
 
-    // Public Settings View APIs (Mobile App & Web /settings)
+    // Admin App Config, Banners, Support Tickets, Deletions & Exports
     '/api/admin/content/app-config': {
-      get: { tags: ['Admin'], 'x-new': true, summary: 'Get App Config (maintenance mode + Android/iOS min & latest version + store URLs)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
-      patch: { tags: ['Admin'], 'x-new': true, summary: 'Update App Config (maintenanceMode, maintenanceMessage, androidMinVersion, androidLatestVersion, iosMinVersion, iosLatestVersion, playStoreUrl, appStoreUrl)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Updated' } } },
+      get: {
+        tags: ['Admin'],
+        'x-new': true,
+        summary: 'Get App Config (maintenance mode + Android/iOS min & latest version + store URLs)',
+        security: [{ bearerAuth: [] }],
+        responses: {
+          '200': {
+            description: 'OK',
+            content: {
+              'application/json': {
+                example: {
+                  success: true,
+                  config: {
+                    maintenanceMode: false,
+                    maintenanceMessage: '',
+                    android: { minVersion: '1.0.0', latestVersion: '1.0.0', storeUrl: '' },
+                    ios: { minVersion: '1.0.0', latestVersion: '1.0.0', storeUrl: '' },
+                    updatedAt: '2026-12-30T07:00:00Z',
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+      patch: {
+        tags: ['Admin'],
+        'x-new': true,
+        summary: 'Update App Config (maintenanceMode, maintenanceMessage, androidMinVersion, androidLatestVersion, iosMinVersion, iosLatestVersion, playStoreUrl, appStoreUrl)',
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                properties: {
+                  maintenanceMode: { type: 'boolean', example: false },
+                  maintenanceMessage: { type: 'string', minLength: 3, maxLength: 500, example: 'Scheduled maintenance in progress.' },
+                  androidMinVersion: { type: 'string', pattern: '^\\d+(\\.\\d+){0,3}$', example: '1.0.0' },
+                  androidLatestVersion: { type: 'string', pattern: '^\\d+(\\.\\d+){0,3}$', example: '1.1.0' },
+                  iosMinVersion: { type: 'string', pattern: '^\\d+(\\.\\d+){0,3}$', example: '1.0.0' },
+                  iosLatestVersion: { type: 'string', pattern: '^\\d+(\\.\\d+){0,3}$', example: '1.1.0' },
+                  playStoreUrl: { type: 'string', example: 'https://play.google.com/store/apps/details?id=in.infliq.app' },
+                  appStoreUrl: { type: 'string', example: 'https://apps.apple.com/app/infliq/id000000000' },
+                },
+              },
+            },
+          },
+        },
+        responses: { '200': { description: 'Updated', content: { 'application/json': { example: { success: true, config: { maintenanceMode: false, android: { minVersion: '1.0.0', latestVersion: '1.1.0', storeUrl: '' } } } } } } },
+      },
     },
     '/api/admin/content/banners': {
-      get: { tags: ['Admin'], 'x-new': true, summary: 'List in-app announcement banners', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
-      post: { tags: ['Admin'], 'x-new': true, summary: 'Create in-app announcement banner (platform all|web|mobile, severity, schedule)', security: [{ bearerAuth: [] }], responses: { '201': { description: 'Created' } } },
+      get: {
+        tags: ['Admin'],
+        'x-new': true,
+        summary: 'List in-app announcement banners',
+        security: [{ bearerAuth: [] }],
+        responses: {
+          '200': {
+            description: 'OK',
+            content: {
+              'application/json': {
+                example: {
+                  success: true,
+                  count: 1,
+                  banners: [{ id: 'uuid', title: 'Welcome to INFLIQ', message: 'Explore Vision videos!', ctaLabel: 'Explore', ctaUrl: 'https://infliq.in/vision', platform: 'all', severity: 'info', isDismissible: true, startsAt: '2026-12-30T00:00:00Z', endsAt: null, isActive: true, createdAt: '2026-12-30T07:00:00Z' }],
+                },
+              },
+            },
+          },
+        },
+      },
+      post: {
+        tags: ['Admin'],
+        'x-new': true,
+        summary: 'Create in-app announcement banner (aliases accepted: subtitle->message, actionUrl->ctaUrl, placement->platform, active->isActive)',
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['title'],
+                properties: {
+                  title: { type: 'string', minLength: 2, maxLength: 160, example: 'Scheduled Maintenance' },
+                  message: { type: 'string', maxLength: 500, default: '', example: 'Brief upgrade tonight at 2 AM IST.' },
+                  ctaLabel: { type: 'string', maxLength: 60, default: '', example: 'Learn more' },
+                  ctaUrl: { type: 'string', maxLength: 255, default: '', example: 'https://infliq.in/updates' },
+                  platform: { type: 'string', enum: ['all', 'web', 'mobile'], default: 'all', example: 'all' },
+                  severity: { type: 'string', enum: ['info', 'success', 'warning', 'critical'], default: 'info', example: 'info' },
+                  isDismissible: { type: 'boolean', default: true, example: true },
+                  startsAt: { type: 'string', format: 'date-time', example: '2026-12-30T00:00:00.000Z' },
+                  endsAt: { type: 'string', format: 'date-time', nullable: true, example: null },
+                  isActive: { type: 'boolean', default: true, example: true },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          '201': {
+            description: 'Created',
+            content: { 'application/json': { example: { success: true, banner: { id: 'uuid', title: 'Scheduled Maintenance', message: 'Brief upgrade tonight at 2 AM IST.', ctaLabel: 'Learn more', ctaUrl: 'https://infliq.in/updates', platform: 'all', severity: 'info', isDismissible: true, isActive: true } } } },
+          },
+        },
+      },
     },
     '/api/admin/content/banners/{id}': {
-      patch: { tags: ['Admin'], 'x-new': true, summary: 'Update an in-app banner', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Updated' } } },
-      delete: { tags: ['Admin'], 'x-new': true, summary: 'Delete an in-app banner', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Deleted' } } },
+      patch: {
+        tags: ['Admin'],
+        'x-new': true,
+        summary: 'Update an in-app banner (also accepts aliases subtitle, actionUrl, placement, active)',
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                properties: {
+                  title: { type: 'string', minLength: 2, maxLength: 160 },
+                  message: { type: 'string', maxLength: 500 },
+                  ctaLabel: { type: 'string', maxLength: 60 },
+                  ctaUrl: { type: 'string', maxLength: 255 },
+                  platform: { type: 'string', enum: ['all', 'web', 'mobile'] },
+                  severity: { type: 'string', enum: ['info', 'success', 'warning', 'critical'] },
+                  isDismissible: { type: 'boolean' },
+                  startsAt: { type: 'string', format: 'date-time' },
+                  endsAt: { type: 'string', format: 'date-time', nullable: true },
+                  isActive: { type: 'boolean' },
+                },
+              },
+            },
+          },
+        },
+        responses: { '200': { description: 'Updated', content: { 'application/json': { example: { success: true, banner: { id: 'uuid', title: 'Updated Banner', isActive: false } } } } } },
+      },
+      delete: {
+        tags: ['Admin'],
+        'x-new': true,
+        summary: 'Delete an in-app banner',
+        security: [{ bearerAuth: [] }],
+        responses: { '200': { description: 'Deleted', content: { 'application/json': { example: { success: true, deleted: true, id: 'uuid' } } } } },
+      },
     },
     '/api/admin/support/tickets': {
       get: {
@@ -1255,17 +2253,153 @@ export const openApiSpec = {
         summary: 'Support tickets inbox (?status=all|open|in_progress|resolved|closed&q=&limit=&offset=) with per-status counts',
         security: [{ bearerAuth: [] }],
         parameters: [
-          { name: 'status', in: 'query', schema: { type: 'string', example: 'open' } },
+          { name: 'status', in: 'query', schema: { type: 'string', enum: ['all', 'open', 'in_progress', 'resolved', 'closed'], default: 'all' } },
           { name: 'q', in: 'query', schema: { type: 'string' } },
+          { name: 'limit', in: 'query', schema: { type: 'integer', default: 50, maximum: 200 } },
+          { name: 'offset', in: 'query', schema: { type: 'integer', default: 0 } },
         ],
-        responses: { '200': { description: 'OK' } },
+        responses: {
+          '200': {
+            description: 'OK',
+            content: {
+              'application/json': {
+                example: {
+                  success: true,
+                  total: 12,
+                  counts: { open: 5, in_progress: 3, resolved: 3, closed: 1 },
+                  tickets: [{ id: 'uuid', userId: 'uuid', username: 'alex', userEmail: 'alex@infliq.in', category: 'bug', subject: 'Upload issue', description: 'Details...', attachmentUrl: null, status: 'open', adminReply: null, repliedAt: null, resolvedBy: null, createdAt: '2026-12-30T07:00:00Z', updatedAt: '2026-12-30T07:00:00Z' }],
+                },
+              },
+            },
+          },
+        },
       },
     },
-    '/api/admin/support/tickets/{id}': { patch: { tags: ['Admin'], 'x-new': true, summary: 'Reply to / change status of a support ticket (status, adminReply). User sees adminReply in GET /api/support/tickets', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Updated' } } } },
-    '/api/admin/account-requests/deletions': { get: { tags: ['Admin'], 'x-new': true, summary: 'Account deletion request queue (?status=scheduled|cancelled|completed|all)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
-    '/api/admin/account-requests/deletions/{id}': { patch: { tags: ['Admin'], 'x-new': true, summary: 'Process deletion request: action=cancel (restore account) or action=execute (anonymize account, revoke sessions)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
-    '/api/admin/account-requests/exports': { get: { tags: ['Admin'], 'x-new': true, summary: 'Data export request queue (?status=queued|processing|ready|failed|all)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
-    '/api/admin/account-requests/exports/{id}': { patch: { tags: ['Admin'], 'x-new': true, summary: 'Update export request status (ready requires downloadUrl)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Updated' } } } },
+    '/api/admin/support/tickets/{id}': {
+      patch: {
+        tags: ['Admin'],
+        'x-new': true,
+        summary: 'Reply to / change status of a support ticket (status, adminReply). User sees adminReply in GET /api/support/tickets',
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                properties: {
+                  status: { type: 'string', enum: ['open', 'in_progress', 'resolved', 'closed'], example: 'resolved' },
+                  adminReply: { type: 'string', maxLength: 2000, example: 'We fixed the issue on your account.' },
+                },
+              },
+            },
+          },
+        },
+        responses: { '200': { description: 'Updated', content: { 'application/json': { example: { success: true, ticket: { id: 'uuid', status: 'resolved', adminReply: 'We fixed the issue on your account.', repliedAt: '2026-12-30T07:30:00Z' } } } } } },
+      },
+    },
+    '/api/admin/account-requests/deletions': {
+      get: {
+        tags: ['Admin'],
+        'x-new': true,
+        summary: 'Account deletion request queue (?status=scheduled|cancelled|completed|all&limit=50&offset=0)',
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: 'status', in: 'query', schema: { type: 'string', enum: ['all', 'scheduled', 'cancelled', 'completed'], default: 'scheduled' } },
+          { name: 'limit', in: 'query', schema: { type: 'integer', default: 50, maximum: 200 } },
+          { name: 'offset', in: 'query', schema: { type: 'integer', default: 0 } },
+        ],
+        responses: {
+          '200': {
+            description: 'OK',
+            content: {
+              'application/json': {
+                example: {
+                  success: true,
+                  total: 1,
+                  requests: [{ id: 'uuid', userId: 'uuid', username: 'alex', userEmail: 'alex@infliq.in', accountStatus: 'pending_deletion', reason: 'Taking a break', status: 'scheduled', scheduledFor: '2027-01-29T07:00:00Z', processedAt: null, processedBy: null, createdAt: '2026-12-30T07:00:00Z' }],
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    '/api/admin/account-requests/deletions/{id}': {
+      patch: {
+        tags: ['Admin'],
+        'x-new': true,
+        summary: 'Process deletion request: action=cancel (restore account) or action=execute (anonymize account, revoke sessions)',
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['action'],
+                properties: {
+                  action: { type: 'string', enum: ['cancel', 'execute'], example: 'cancel' },
+                },
+              },
+            },
+          },
+        },
+        responses: { '200': { description: 'OK', content: { 'application/json': { example: { success: true, request: { id: 'uuid', status: 'cancelled' } } } } } },
+      },
+    },
+    '/api/admin/account-requests/exports': {
+      get: {
+        tags: ['Admin'],
+        'x-new': true,
+        summary: 'Data export request queue (?status=queued|processing|ready|failed|all&limit=50&offset=0)',
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: 'status', in: 'query', schema: { type: 'string', enum: ['all', 'queued', 'processing', 'ready', 'failed'], default: 'all' } },
+          { name: 'limit', in: 'query', schema: { type: 'integer', default: 50, maximum: 200 } },
+          { name: 'offset', in: 'query', schema: { type: 'integer', default: 0 } },
+        ],
+        responses: {
+          '200': {
+            description: 'OK',
+            content: {
+              'application/json': {
+                example: {
+                  success: true,
+                  total: 1,
+                  requests: [{ id: 'uuid', userId: 'uuid', username: 'alex', userEmail: 'alex@infliq.in', format: 'json', status: 'queued', downloadUrl: null, expiresAt: null, processedAt: null, createdAt: '2026-12-30T07:00:00Z' }],
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    '/api/admin/account-requests/exports/{id}': {
+      patch: {
+        tags: ['Admin'],
+        'x-new': true,
+        summary: 'Update export request status (status=ready requires downloadUrl)',
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['status'],
+                properties: {
+                  status: { type: 'string', enum: ['queued', 'processing', 'ready', 'failed'], example: 'ready' },
+                  downloadUrl: { type: 'string', format: 'uri', example: 'https://d3i9ihlcl2p2ds.cloudfront.net/exports/user-export.zip' },
+                  expiresInDays: { type: 'integer', minimum: 1, maximum: 30, default: 7, example: 7 },
+                },
+              },
+            },
+          },
+        },
+        responses: { '200': { description: 'Updated', content: { 'application/json': { example: { success: true, request: { id: 'uuid', status: 'ready', downloadUrl: 'https://d3i9ihlcl2p2ds.cloudfront.net/exports/user-export.zip', expiresAt: '2027-01-06T07:00:00Z' } } } } } },
+      },
+    },
 
     // Public Settings View APIs (Mobile App & Web /settings)
     '/api/content/app-config': {
