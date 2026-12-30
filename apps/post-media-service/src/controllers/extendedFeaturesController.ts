@@ -287,12 +287,33 @@ export const extendedFeaturesController = {
   async createHighlight(req: Request, res: Response, next: NextFunction) {
     try {
       const input = createHighlightSchema.parse(req.body);
+      const userId = req.user!.sub;
+
+      // Verify all storyIds belong to this user (allows active OR 24h-expired archived stories)
+      const ownedStories = (await db('posts')
+        .where({ author_id: userId, type: 'story' })
+        .whereIn('id', input.storyIds)
+        .select('id', 'media_ids')) as Array<{ id: string; media_ids: string[] }>;
+
+      if (ownedStories.length === 0) {
+        throw new HttpError(400, 'At least one valid story owned by you is required', 'INVALID_STORIES');
+      }
+      const validSet = new Set(ownedStories.map((s) => String(s.id)));
+      const validStoryIds = input.storyIds.filter((id) => validSet.has(id));
+
+      // Auto-pick coverUrl from first story's media if not provided
+      let coverUrl = input.coverUrl ?? null;
+      if (!coverUrl && ownedStories[0]?.media_ids?.[0]) {
+        const media = await db('media_assets').where({ id: ownedStories[0].media_ids[0] }).first();
+        coverUrl = (media?.thumbnail_url || media?.cdn_url || null) as string | null;
+      }
+
       const [highlight] = await db('story_highlights')
         .insert({
-          user_id: req.user!.sub,
+          user_id: userId,
           title: input.title,
-          cover_url: input.coverUrl ?? null,
-          story_ids: JSON.stringify(input.storyIds),
+          cover_url: coverUrl,
+          story_ids: JSON.stringify(validStoryIds),
         })
         .returning('*');
       res.status(201).json({ success: true, highlight });
@@ -304,8 +325,36 @@ export const extendedFeaturesController = {
   async listUserHighlights(req: Request, res: Response, next: NextFunction) {
     try {
       const userId = assertUuid(req.params.userId, 'userId');
-      const rows = await db('story_highlights').where({ user_id: userId }).orderBy('created_at', 'desc').limit(50);
-      res.json({ success: true, highlights: rows });
+      const rows = (await db('story_highlights')
+        .where({ user_id: userId })
+        .orderBy('created_at', 'desc')
+        .limit(50)) as Array<Record<string, unknown>>;
+
+      // Hydrate all referenced stories (including 24h-expired & soft-deleted stories) so Highlights never break
+      const allStoryIds = Array.from(
+        new Set(rows.flatMap((h) => (Array.isArray(h.story_ids) ? (h.story_ids as string[]).map(String) : [])))
+      );
+      const storyRows =
+        allStoryIds.length > 0
+          ? ((await db('posts').where({ author_id: userId, type: 'story' }).whereIn('id', allStoryIds)) as Array<
+              Record<string, unknown>
+            >)
+          : [];
+      const hydratedStories = (await hydrateSimplePosts(storyRows, req.user?.sub)) as Array<Record<string, unknown>>;
+      const storyMap = new Map<string, Record<string, unknown>>();
+      for (const s of hydratedStories) storyMap.set(String(s.id), s);
+
+      const highlights = rows.map((h) => {
+        const ids = Array.isArray(h.story_ids) ? (h.story_ids as string[]).map(String) : [];
+        const stories = ids.map((sid) => storyMap.get(sid)).filter(Boolean);
+        return {
+          ...h,
+          storiesCount: stories.length,
+          stories,
+        };
+      });
+
+      res.json({ success: true, highlights });
     } catch (err) {
       next(err);
     }
