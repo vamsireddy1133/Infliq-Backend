@@ -5,6 +5,7 @@ dotenv.config({ path: path.resolve(__dirname, '../../../../.env') });
 import { createLogger, createRedisClient } from '@infliq/shared';
 
 const DEFAULT_PROD_ORIGIN_PATTERNS = [
+  /^https:\/\/(?:www\.|admin\.)?infliq\.in$/i,
   /^https:\/\/infliq-live(?:-[a-z0-9-]+)?\.vercel\.app$/i,
   /^https:\/\/infliq-admin(?:-[a-z0-9-]+)?\.vercel\.app$/i,
   /^https:\/\/16\.112\.220\.169\.sslip\.io$/i,
