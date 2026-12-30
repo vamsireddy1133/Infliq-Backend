@@ -220,25 +220,43 @@ export const InteractionModel = {
   async getBatchMetrics(postIds: string[], viewerId?: string) {
     if (postIds.length === 0) return {};
 
-    const [countsMap, viewerLikes, viewerSaves] = await Promise.all([
+    const [countsMap, repostRows, viewerLikes, viewerSaves, viewerReposts] = await Promise.all([
       getCachedBatchCounts(postIds),
+      db('post_reposts').whereIn('post_id', postIds).select('post_id').count('* as cnt').groupBy('post_id').catch(() => []),
       viewerId ? db('post_likes').whereIn('post_id', postIds).andWhere({ user_id: viewerId }).select('post_id') : Promise.resolve([]),
       viewerId ? db('post_saves').whereIn('post_id', postIds).andWhere({ user_id: viewerId }).select('post_id') : Promise.resolve([]),
+      viewerId ? db('post_reposts').whereIn('post_id', postIds).andWhere({ user_id: viewerId }).select('post_id').catch(() => []) : Promise.resolve([]),
     ]);
 
+    const repostCountMap = new Map<string, number>();
+    for (const r of repostRows as Array<{ post_id: string; cnt: string | number }>) {
+      repostCountMap.set(String(r.post_id), Number(r.cnt || 0));
+    }
     const likedSet = new Set(viewerLikes.map((r: Record<string, unknown>) => String(r.post_id)));
     const savedSet = new Set(viewerSaves.map((r: Record<string, unknown>) => String(r.post_id)));
+    const repostedSet = new Set((viewerReposts as Array<Record<string, unknown>>).map((r) => String(r.post_id)));
 
     const metrics: Record<
       string,
-      { likesCount: number; commentsCount: number; sharesCount: number; savesCount: number; isLiked: boolean; isSaved: boolean }
+      {
+        likesCount: number;
+        commentsCount: number;
+        sharesCount: number;
+        savesCount: number;
+        repostsCount: number;
+        isLiked: boolean;
+        isSaved: boolean;
+        isReposted: boolean;
+      }
     > = {};
     for (const id of postIds) {
       const c = countsMap.get(id) || { likesCount: 0, commentsCount: 0, sharesCount: 0, savesCount: 0 };
       metrics[id] = {
         ...c,
+        repostsCount: repostCountMap.get(id) || 0,
         isLiked: likedSet.has(id),
         isSaved: savedSet.has(id),
+        isReposted: repostedSet.has(id),
       };
     }
     return metrics;

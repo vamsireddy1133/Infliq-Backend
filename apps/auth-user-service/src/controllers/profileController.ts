@@ -243,14 +243,22 @@ export const profileController = {
 
   async searchPublicUsers(req: Request, res: Response, next: NextFunction) {
     try {
-      const q = String(req.query.q || '').trim();
+      const q = String(req.query.q || '').trim().replace(/^@+/, '').trim();
       const limit = Math.min(Number(req.query.limit || 20), 50);
       if (!q) {
         res.json({ success: true, users: [] });
         return;
       }
-      const rows = await ProfileModel.searchUsers(q, limit);
-      res.json({ success: true, users: rows.map(toUserSummary) });
+      const viewerId = req.user?.sub;
+      const includeSelf = req.query.includeSelf === 'true';
+      const rows = await ProfileModel.searchUsers(q, limit, includeSelf ? undefined : viewerId);
+      res.json({
+        success: true,
+        users: rows.map((r: Record<string, unknown>) => ({
+          ...toUserSummary(r),
+          isSelf: Boolean(viewerId && String(r.id) === viewerId),
+        })),
+      });
     } catch (err) {
       next(err);
     }

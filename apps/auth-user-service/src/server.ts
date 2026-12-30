@@ -6,6 +6,7 @@ import { errorHandler } from './middlewares';
 import mainRoutes from './routes/mainRoutes';
 
 const app = express();
+app.set('trust proxy', true);
 disableApiCaching(app);
 app.use(helmet());
 app.use(express.json({ limit: '1mb' }));

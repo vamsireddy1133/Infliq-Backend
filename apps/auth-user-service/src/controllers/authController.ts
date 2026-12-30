@@ -47,11 +47,25 @@ import { verifyFirebasePhoneToken } from '../services/firebaseAuthService';
 import { syncUserSummaryCache } from '../services/userCacheService';
 import { z } from 'zod';
 
+function extractClientIp(req: Request): string {
+  const xff = req.headers['x-forwarded-for'];
+  const rawXff = Array.isArray(xff) ? xff[0] : xff;
+  if (rawXff) {
+    const first = rawXff.split(',')[0]?.trim();
+    if (first) return first.replace(/^::ffff:/, '').slice(0, 64);
+  }
+  const realIp = req.headers['x-real-ip'];
+  if (typeof realIp === 'string' && realIp.trim()) {
+    return realIp.trim().replace(/^::ffff:/, '').slice(0, 64);
+  }
+  return String(req.ip || req.socket.remoteAddress || '').replace(/^::ffff:/, '').slice(0, 64);
+}
+
 function getClientMeta(req: Request, body?: { deviceName?: string; deviceType?: string }) {
   return {
     deviceName: body?.deviceName || String(req.headers['x-device-name'] || 'Browser / App').slice(0, 120),
     deviceType: body?.deviceType || String(req.headers['x-device-type'] || 'web').slice(0, 24),
-    ipAddress: String(req.ip || req.socket.remoteAddress || '').slice(0, 64),
+    ipAddress: extractClientIp(req),
     userAgent: String(req.headers['user-agent'] || '').slice(0, 400),
   };
 }
@@ -769,7 +783,7 @@ export const authController = {
 
       // Atomic in-place rotation keeps the SAME session id, created_at, and expires_at
       const rotated = await AuthModel.rotateRefreshTokenAtomic(tokenHash, newTokenHash, {
-        ipAddress: String(req.ip || req.socket.remoteAddress || '').slice(0, 64),
+        ipAddress: extractClientIp(req),
         userAgent: String(req.headers['user-agent'] || '').slice(0, 400),
       });
 

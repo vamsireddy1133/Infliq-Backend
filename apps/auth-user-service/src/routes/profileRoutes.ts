@@ -7,7 +7,7 @@ export const publicProfileRoutes = Router();
 publicProfileRoutes.get('/', optionalAuth(), mainController.profile.listPublicUsers);
 publicProfileRoutes.get('/me', authenticate, mainController.profile.getMe);
 publicProfileRoutes.patch('/me', authenticate, mainController.profile.updateMe);
-publicProfileRoutes.get('/search', mainController.profile.searchPublicUsers);
+publicProfileRoutes.get('/search', optionalAuth(), mainController.profile.searchPublicUsers);
 publicProfileRoutes.get('/by-username/:username', mainController.profile.getByUsername);
 publicProfileRoutes.get('/:id', mainController.profile.getPublicProfile);
 

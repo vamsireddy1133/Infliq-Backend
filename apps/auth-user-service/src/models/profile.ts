@@ -77,16 +77,21 @@ export const ProfileModel = {
     return db('users').whereRaw('LOWER(username) = LOWER(?)', [username]).first();
   },
 
-  searchUsers(q: string, limit = 20) {
-    const pattern = `%${q.trim()}%`;
-    return db('users')
+  searchUsers(q: string, limit = 20, excludeUserId?: string) {
+    const cleaned = q.trim().replace(/^@+/, '').trim();
+    if (!cleaned) return Promise.resolve([]);
+    const escaped = cleaned.replace(/[\\%_]/g, '\\$&');
+    const pattern = `%${escaped}%`;
+    const query = db('users')
       .where({ account_status: 'active' })
       .andWhere((qb) => {
-        qb.whereRaw('LOWER(username) LIKE LOWER(?)', [pattern]).orWhereRaw('LOWER(name) LIKE LOWER(?)', [pattern]);
-      })
-      .orderBy('is_verified', 'desc')
-      .orderBy('created_at', 'desc')
-      .limit(limit);
+        qb.whereRaw("LOWER(username) LIKE LOWER(?) ESCAPE '\\'", [pattern]).orWhereRaw(
+          "LOWER(name) LIKE LOWER(?) ESCAPE '\\'",
+          [pattern]
+        );
+      });
+    if (excludeUserId) query.andWhereNot({ id: excludeUserId });
+    return query.orderBy('is_verified', 'desc').orderBy('created_at', 'desc').limit(limit);
   },
 
   async listPublicUsers(params: { q?: string; excludeUserId?: string; limit: number; offset: number }) {
@@ -94,10 +99,17 @@ export const ProfileModel = {
       const query = db('users').where({ account_status: 'active' });
       if (params.excludeUserId) query.andWhereNot({ id: params.excludeUserId });
       if (params.q && params.q.trim()) {
-        const pattern = `%${params.q.trim()}%`;
-        query.andWhere((qb) => {
-          qb.whereRaw('LOWER(username) LIKE LOWER(?)', [pattern]).orWhereRaw('LOWER(name) LIKE LOWER(?)', [pattern]);
-        });
+        const cleaned = params.q.trim().replace(/^@+/, '').trim();
+        if (cleaned) {
+          const escaped = cleaned.replace(/[\\%_]/g, '\\$&');
+          const pattern = `%${escaped}%`;
+          query.andWhere((qb) => {
+            qb.whereRaw("LOWER(username) LIKE LOWER(?) ESCAPE '\\'", [pattern]).orWhereRaw(
+              "LOWER(name) LIKE LOWER(?) ESCAPE '\\'",
+              [pattern]
+            );
+          });
+        }
       }
       return query;
     };

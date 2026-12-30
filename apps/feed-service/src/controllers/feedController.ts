@@ -55,8 +55,10 @@ async function hydrateFeedPosts(
       commentsCount: 0,
       sharesCount: 0,
       savesCount: 0,
+      repostsCount: 0,
       isLiked: false,
       isSaved: false,
+      isReposted: false,
     };
     return {
       ...p,
