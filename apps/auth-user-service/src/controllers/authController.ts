@@ -28,6 +28,7 @@ import {
   resetPasswordSchema,
   selectAccountSchema,
   sendOtpSchema,
+  strongPasswordValidator,
   usernameValidator,
   verify2faLoginSchema,
   verifyOtpSchema,
@@ -828,12 +829,15 @@ export const authController = {
           }
         }
 
-        const randomPass = await bcrypt.hash(crypto.randomBytes(24).toString('hex'), 12);
+        const rawPassword = req.body?.password ? String(req.body.password) : '';
+        const passwordHash = rawPassword
+          ? await bcrypt.hash(strongPasswordValidator.parse(rawPassword), 12)
+          : await bcrypt.hash(crypto.randomBytes(24).toString('hex'), 12);
         const newUser = await AuthModel.createUser({
           username: validatedUsername,
           email: validatedEmail,
           phone: normalizedPhone,
-          password_hash: randomPass,
+          password_hash: passwordHash,
           name: req.body?.name ? String(req.body.name).trim().slice(0, 120) : validatedUsername,
           phone_verified: true,
           email_verified: false,

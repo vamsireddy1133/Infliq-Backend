@@ -106,20 +106,40 @@ export const openApiSpec = {
                 required: ['idToken'],
                 properties: {
                   idToken: { type: 'string', example: 'eyJhbGciOiJSUzI1NiIs...' },
-                  username: { type: 'string', example: 'vamsireddy' },
+                  username: { type: 'string', example: 'vamsireddy', description: 'Required only when creating a new account' },
                   name: { type: 'string', example: 'Vamsi Reddy' },
+                  email: { type: 'string', format: 'email', example: 'vamsi@example.com' },
+                  password: { type: 'string', minLength: 8, example: 'Vamsi@12345', description: 'Saved ONLY when creating a new account (never overwrites an existing account password)' },
+                  createNew: { type: 'boolean', default: false, description: 'Set true to create an additional account (up to 5 per phone)' },
                 },
               },
             },
           },
         },
-        responses: { '200': { description: 'Verified & JWT issued' } },
+        responses: {
+          '200': {
+            description: 'Existing user logged in (isNewUser: false), multi-account picker (accountSelectionRequired: true), or unregistered phone with no username (isNewUser: true, no tokens)',
+            content: {
+              'application/json': {
+                example: { success: true, isNewUser: false, phoneVerified: true, user: { id: 'uuid', username: 'vamsireddy' }, sessionId: 'uuid', accessToken: 'jwt...', refreshToken: 'jwt...' },
+              },
+            },
+          },
+          '201': {
+            description: 'New account created & logged in (isNewUser: true)',
+            content: {
+              'application/json': {
+                example: { success: true, isNewUser: true, phoneVerified: true, user: { id: 'uuid', username: 'vamsireddy' }, sessionId: 'uuid', accessToken: 'jwt...', refreshToken: 'jwt...' },
+              },
+            },
+          },
+        },
       },
     },
     '/api/auth/register': {
       post: {
         tags: ['Authentication'],
-        summary: 'Register new user (otp optional; staging static OTP: 123456)',
+        summary: 'Register new user (requires real-time verification via otp, verificationToken from /otp/verify, or firebaseIdToken)',
         requestBody: {
           required: true,
           content: {
@@ -130,10 +150,13 @@ export const openApiSpec = {
                 properties: {
                   name: { type: 'string', example: 'Vamsi Reddy' },
                   username: { type: 'string', example: 'vamsireddy' },
-                  email: { type: 'string', example: 'vamsi@example.com' },
-                  phone: { type: 'string', example: '8309470360' },
-                  password: { type: 'string', example: 'Vamsi@12345' },
-                  otp: { type: 'string', example: '123456' },
+                  email: { type: 'string', format: 'email', example: 'vamsi@example.com' },
+                  phone: { type: 'string', example: '+918309470360' },
+                  password: { type: 'string', minLength: 8, example: 'Vamsi@12345' },
+                  confirmPassword: { type: 'string', minLength: 8, example: 'Vamsi@12345' },
+                  otp: { type: 'string', example: '482910', description: '6-digit email OTP from POST /api/auth/otp/send' },
+                  verificationToken: { type: 'string', description: 'Token returned by POST /api/auth/otp/verify (alternative to otp)' },
+                  firebaseIdToken: { type: 'string', description: 'Firebase Phone Auth ID token for real-time SMS signup (alternative to otp/verificationToken)' },
                 },
               },
             },
