@@ -98,8 +98,8 @@ export const feedController = {
         basePosts = rebuilt.posts;
         followingCount = rebuilt.followingCount;
         source = 'rebuilt';
-      } else {
-        // Past end of timeline -> return empty page cleanly
+      } else if (timelineExists) {
+        // Past end of following timeline -> return empty page cleanly
         res.json({
           success: true,
           source: 'end_of_timeline',
@@ -121,13 +121,39 @@ export const feedController = {
         mergedMap.set(String(p.id), p);
       }
 
-      const posts = Array.from(mergedMap.values())
+      let posts = Array.from(mergedMap.values())
         .sort((a, b) => new Date(String(b.created_at)).getTime() - new Date(String(a.created_at)).getTime())
         .slice(0, limit);
+
+      // Instagram-style "For You" suggested public feed fallback for new accounts with 0 following posts
+      let isSuggestedFallback = false;
+      if (posts.length === 0 && !timelineExists) {
+        const { posts: publicPosts } = await fetchCachedChannelPosts({
+          cacheKey: `feed:channel:explore:all:${offset}:${limit}`,
+          limit,
+          offset,
+          bypassCache: refresh,
+        });
+        posts = publicPosts
+          .filter((p) => {
+            const authorId = String(p.author_id || '');
+            if (authorId && authorId !== userId && (blockedSet.has(authorId) || mutedSet.has(authorId))) return false;
+            if (p.visibility !== 'public' && authorId !== userId) return false;
+            if (p.is_anonymous && authorId !== userId) return false;
+            if (p.type === 'story') return false;
+            return true;
+          })
+          .slice(0, limit);
+        if (posts.length > 0) {
+          source = 'suggested_for_you';
+          isSuggestedFallback = true;
+        }
+      }
 
       res.json({
         success: true,
         source,
+        isSuggestedFallback,
         hasMore: posts.length === limit,
         nextOffset: offset + posts.length,
         ...(followingCount !== undefined ? { followingCount } : {}),
