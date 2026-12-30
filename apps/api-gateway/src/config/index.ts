@@ -4,19 +4,28 @@ dotenv.config({ path: path.resolve(__dirname, '../../../../.env') });
 
 import { createLogger, createRedisClient } from '@infliq/shared';
 
-const DEFAULT_PROD_ORIGIN_PATTERNS = [
+const LOCALHOST_ORIGIN_PATTERNS: RegExp[] = [
+  /^https?:\/\/localhost(?::\d+)?$/i,
+  /^https?:\/\/127\.0\.0\.1(?::\d+)?$/i,
+  /^https?:\/\/\[::1\](?::\d+)?$/i,
+  /^https?:\/\/0\.0\.0\.0(?::\d+)?$/i,
+];
+
+const DEFAULT_PROD_ORIGIN_PATTERNS: RegExp[] = [
   /^https:\/\/(?:www\.|admin\.)?infliq\.in$/i,
   /^https:\/\/infliq-live(?:-[a-z0-9-]+)?\.vercel\.app$/i,
   /^https:\/\/infliq-admin(?:-[a-z0-9-]+)?\.vercel\.app$/i,
   /^https:\/\/16\.112\.220\.169\.sslip\.io$/i,
-  /^http:\/\/localhost:\d+$/i,
-  /^http:\/\/127\.0\.0\.1:\d+$/i,
+  ...LOCALHOST_ORIGIN_PATTERNS,
 ];
 
 export const logger = createLogger('api-gateway');
 export const PORT = Number(process.env.PORT || 3000);
 export const ALLOWED_ORIGINS: (string | RegExp)[] | boolean = process.env.ALLOWED_ORIGINS?.trim()
-  ? process.env.ALLOWED_ORIGINS.split(',').map((o) => o.trim()).filter(Boolean)
+  ? [
+      ...process.env.ALLOWED_ORIGINS.split(',').map((o) => o.trim()).filter(Boolean),
+      ...LOCALHOST_ORIGIN_PATTERNS,
+    ]
   : process.env.NODE_ENV === 'production'
     ? DEFAULT_PROD_ORIGIN_PATTERNS
     : true;
