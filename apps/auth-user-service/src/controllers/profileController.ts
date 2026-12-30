@@ -274,8 +274,12 @@ export const profileController = {
     try {
       const limit = Math.min(Number(req.query.limit || 50), 200);
       const offset = Math.max(Number(req.query.offset || 0), 0);
-      const users = await ProfileModel.listUsers(limit, offset);
-      res.json({ success: true, users });
+      const [users, countRow] = await Promise.all([
+        ProfileModel.listUsers(limit, offset),
+        db('users').count('* as cnt').first(),
+      ]);
+      const total = Number((countRow as { cnt?: string | number } | undefined)?.cnt || users.length);
+      res.json({ success: true, total, limit, offset, users });
     } catch (err) {
       next(err);
     }

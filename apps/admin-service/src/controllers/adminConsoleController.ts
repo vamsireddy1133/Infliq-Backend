@@ -21,6 +21,91 @@ async function safeInternal<T>(url: string, fallback: T): Promise<T> {
   }
 }
 
+async function buildAuthorMap(): Promise<Map<string, Record<string, unknown>>> {
+  const data = await safeInternal<{ users?: Array<Record<string, unknown>> }>(
+    `${AUTH_SERVICE_URL}/internal/users?limit=200`,
+    { users: [] }
+  );
+  const map = new Map<string, Record<string, unknown>>();
+  for (const u of data.users || []) {
+    map.set(String(u.id), {
+      id: String(u.id),
+      username: String(u.username || ''),
+      name: String(u.name || u.username || ''),
+      avatar: u.avatar ? String(u.avatar) : null,
+      isVerified: Boolean(u.is_verified),
+    });
+  }
+  return map;
+}
+
+async function fetchEngagementMetricsBatch(
+  postIds: string[]
+): Promise<Record<string, { likesCount?: number; commentsCount?: number; sharesCount?: number; savesCount?: number }>> {
+  if (postIds.length === 0) return {};
+  try {
+    const res = await fetch(`${ENGAGEMENT_SERVICE_URL}/api/engagement/posts/metrics`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ postIds: postIds.slice(0, 100) }),
+      signal: AbortSignal.timeout(3000),
+    });
+    if (!res.ok) return {};
+    const data = (await res.json()) as {
+      metrics?: Record<string, { likesCount?: number; commentsCount?: number; sharesCount?: number; savesCount?: number }>;
+    };
+    return data.metrics || {};
+  } catch {
+    return {};
+  }
+}
+
+function buildEngagementSeries(
+  period: string,
+  posts: Array<Record<string, unknown>>,
+  users: Array<Record<string, unknown>>
+) {
+  const now = new Date();
+  const buckets: Array<{ label: string; start: number; end: number; feed: number; videos: number; subscriptions: number }> = [];
+
+  if (period === 'week') {
+    const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    for (let i = 6; i >= 0; i--) {
+      const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - i));
+      const start = d.getTime();
+      buckets.push({ label: dayNames[d.getUTCDay()], start, end: start + 86400_000, feed: 0, videos: 0, subscriptions: 0 });
+    }
+  } else if (period === 'month') {
+    for (let i = 3; i >= 0; i--) {
+      const end = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1 - i * 7)).getTime();
+      const start = end - 7 * 86400_000;
+      buckets.push({ label: `W${4 - i}`, start, end, feed: 0, videos: 0, subscriptions: 0 });
+    }
+  } else {
+    const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    for (let i = 5; i >= 0; i--) {
+      const startDate = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - i, 1));
+      const endDate = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - i + 1, 1));
+      buckets.push({ label: monthNames[startDate.getUTCMonth()], start: startDate.getTime(), end: endDate.getTime(), feed: 0, videos: 0, subscriptions: 0 });
+    }
+  }
+
+  for (const p of posts) {
+    const ts = new Date(String(p.created_at || 0)).getTime();
+    const b = buckets.find((x) => ts >= x.start && ts < x.end);
+    if (!b) continue;
+    if (p.type === 'short' || p.type === 'vision') b.videos += 1;
+    else b.feed += 1;
+  }
+  for (const u of users) {
+    const ts = new Date(String(u.created_at || 0)).getTime();
+    const b = buckets.find((x) => ts >= x.start && ts < x.end);
+    if (b) b.subscriptions += 1;
+  }
+
+  return buckets.map(({ label, feed, videos, subscriptions }) => ({ label, feed, videos, subscriptions }));
+}
+
 export const adminConsoleController = {
   // ===== AUTH, PROFILE, LOCK SCREEN & WORKSPACES =====
   async registerAdmin(req: Request, res: Response, next: NextFunction) {
@@ -190,53 +275,80 @@ export const adminConsoleController = {
   // ===== DASHBOARD ANALYTICS =====
   async getDashboardFull(req: Request, res: Response, next: NextFunction) {
     try {
-      const period = String(req.query.period || 'year');
-      const [usersData, reportsData, plans, invoices, liveStreams, recentLogs, flaggedOverrides] = await Promise.all([
-        safeInternal<{ users?: Array<Record<string, unknown>> }>(`${AUTH_SERVICE_URL}/internal/users?limit=200`, { users: [] }),
-        safeInternal<{ reports?: Array<Record<string, unknown>> }>(`${ENGAGEMENT_SERVICE_URL}/internal/reports?status=open`, { reports: [] }),
-        db('admin_subscription_plans').orderBy('price_monthly', 'asc'),
-        db('admin_invoices').orderBy('issued_at', 'desc').limit(10),
-        db('admin_live_streams').where({ status: 'live' }),
-        AuditLogModel.listRecent(10),
-        db('admin_entity_overrides').where({ entity_type: 'post', status: 'flagged' }).count('* as cnt').first(),
-      ]);
+      const rawPeriod = String(req.query.period || 'year').toLowerCase();
+      const period = rawPeriod === 'week' || rawPeriod === 'month' ? rawPeriod : 'year';
+      const [usersData, postsData, reportsData, invoices, paidInvoicesSum, liveStreams, recentLogs, flaggedOverrides] =
+        await Promise.all([
+          safeInternal<{ total?: number; users?: Array<Record<string, unknown>> }>(
+            `${AUTH_SERVICE_URL}/internal/users?limit=200`,
+            { users: [] }
+          ),
+          safeInternal<{ posts?: Array<Record<string, unknown>> }>(
+            `${POSTS_SERVICE_URL}/internal/posts/query?limit=200`,
+            { posts: [] }
+          ),
+          safeInternal<{ reports?: Array<Record<string, unknown>> }>(
+            `${ENGAGEMENT_SERVICE_URL}/internal/reports?status=open`,
+            { reports: [] }
+          ),
+          db('admin_invoices').orderBy('issued_at', 'desc').limit(10),
+          db('admin_invoices').where({ status: 'paid' }).sum('amount as total').first(),
+          db('admin_live_streams').where({ status: 'live' }),
+          AuditLogModel.listRecent(10),
+          db('admin_entity_overrides').where({ entity_type: 'post', status: 'flagged' }).count('* as cnt').first(),
+        ]);
 
-      const totalUsers = (usersData.users || []).length;
+      const users = usersData.users || [];
+      const posts = postsData.posts || [];
+      const totalUsers = Number(usersData.total ?? users.length);
+      const activeCreators = users.filter((u) => String(u.account_status || 'active') === 'active').length;
       const openReports = (reportsData.reports || []).length;
-      const mrr = plans.reduce((sum: number, p: Record<string, unknown>) => sum + Number(p.price_monthly || 0) * Number(p.subscribers_count || 0), 0);
-      const totalSubscribers = plans.reduce((sum: number, p: Record<string, unknown>) => sum + Number(p.subscribers_count || 0), 0);
+      const monthlyRevenue = Number((paidInvoicesSum as { total?: string | number } | undefined)?.total || 0);
+      const revenueGoalPercent = monthlyRevenue > 0 ? Math.min(100, Math.round((monthlyRevenue / 100000) * 100)) : 0;
+
+      // Real top cities grouped from active user locations
+      const cityCounts = new Map<string, number>();
+      for (const u of users) {
+        if (String(u.account_status || 'active') === 'deleted') continue;
+        const loc = String(u.location || '').trim() || 'Unspecified';
+        cityCounts.set(loc, (cityCounts.get(loc) || 0) + 1);
+      }
+      const topCities = Array.from(cityCounts.entries())
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 5)
+        .map(([city, creators]) => ({
+          city,
+          creators,
+          growthPercent: totalUsers > 0 ? Number(((creators / totalUsers) * 100).toFixed(1)) : 0,
+        }));
+
+      // Real traffic/content breakdown from actual post types
+      const feedCount = posts.filter((p) => p.type === 'post' || p.type === 'story' || p.type === 'ghost_note').length;
+      const videoCount = posts.filter((p) => p.type === 'short' || p.type === 'vision').length;
+      const otherCount = Math.max(0, posts.length - feedCount - videoCount);
+      const denom = posts.length || 1;
+      const feedPct = posts.length ? Math.round((feedCount / denom) * 100) : 0;
+      const videoPct = posts.length ? Math.round((videoCount / denom) * 100) : 0;
+      const otherPct = posts.length ? Math.max(0, 100 - feedPct - videoPct) : 0;
 
       res.json({
         success: true,
         period,
         kpis: {
           totalUsers,
-          activeCreators: totalSubscribers || totalUsers,
-          monthlyRevenue: mrr,
-          revenueGoalPercent: 76,
+          activeCreators,
+          monthlyRevenue,
+          revenueGoalPercent,
           liveRoomsCount: liveStreams.length,
           openReportsCount: openReports,
           flaggedPostsCount: Number(flaggedOverrides?.cnt || 0) + openReports,
         },
-        engagementSeries: [
-          { label: 'Jan', feed: 42, videos: 28, subscriptions: 18 },
-          { label: 'Feb', feed: 48, videos: 31, subscriptions: 22 },
-          { label: 'Mar', feed: 55, videos: 39, subscriptions: 25 },
-          { label: 'Apr', feed: 61, videos: 44, subscriptions: 29 },
-          { label: 'May', feed: 68, videos: 52, subscriptions: 34 },
-          { label: 'Jun', feed: 74, videos: 59, subscriptions: 39 },
-        ],
-        topCities: [
-          { city: 'Hyderabad, IN', creators: Math.max(totalUsers, 12), growthPercent: 24.5 },
-          { city: 'Mumbai, IN', creators: 1840, growthPercent: 18.2 },
-          { city: 'London, UK', creators: 1420, growthPercent: 14.1 },
-          { city: 'Tokyo, JP', creators: 1180, growthPercent: 11.8 },
-        ],
+        engagementSeries: buildEngagementSeries(period, posts, users),
+        topCities,
         trafficSources: [
-          { module: 'Feed & Stories', percent: 42 },
-          { module: 'Shorts & Vision', percent: 29 },
-          { module: 'Explore Pulse Map', percent: 18 },
-          { module: 'Communities & Live', percent: 11 },
+          { module: 'Feed & Stories', percent: feedPct },
+          { module: 'Shorts & Vision', percent: videoPct },
+          { module: 'Other / Events', percent: otherPct },
         ],
         platformActivity: recentLogs,
         latestTransactions: invoices,
@@ -293,17 +405,46 @@ export const adminConsoleController = {
   async listModerationPosts(req: Request, res: Response, next: NextFunction) {
     try {
       const statusFilter = String(req.query.status || 'all').toLowerCase();
-      const [postsData, overrides] = await Promise.all([
+      const [postsData, overrides, authorMap, reportsData] = await Promise.all([
         safeInternal<{ posts?: Array<Record<string, unknown>> }>(`${POSTS_SERVICE_URL}/internal/posts/query?limit=50`, { posts: [] }),
         db('admin_entity_overrides').where({ entity_type: 'post' }),
+        buildAuthorMap(),
+        safeInternal<{ reports?: Array<Record<string, unknown>> }>(
+          `${ENGAGEMENT_SERVICE_URL}/internal/reports?status=open`,
+          { reports: [] }
+        ),
       ]);
       const overrideMap = new Map<string, Record<string, unknown>>();
       for (const o of overrides as Array<Record<string, unknown>>) overrideMap.set(String(o.entity_id), o);
 
-      let posts = (postsData.posts || []).map((p) => {
-        const ov = overrideMap.get(String(p.id));
+      const reportCounts = new Map<string, number>();
+      for (const r of reportsData.reports || []) {
+        const tid = String(r.target_id || '');
+        if (tid) reportCounts.set(tid, (reportCounts.get(tid) || 0) + 1);
+      }
+
+      const rawPosts = postsData.posts || [];
+      const metricsMap = await fetchEngagementMetricsBatch(rawPosts.map((p) => String(p.id)));
+
+      let posts = rawPosts.map((p) => {
+        const id = String(p.id);
+        const ov = overrideMap.get(id);
         const modStatus = String(ov?.status || (p.status === 'removed' ? 'removed' : 'published'));
-        return { ...p, moderationStatus: modStatus };
+        const m = metricsMap[id] || {};
+        const mediaArr = Array.isArray(p.media) ? (p.media as Array<Record<string, unknown>>) : [];
+        const firstMedia = mediaArr[0] || {};
+        return {
+          ...p,
+          author: p.is_anonymous ? null : authorMap.get(String(p.author_id || '')) || null,
+          likesCount: Number(m.likesCount || 0),
+          commentsCount: Number(m.commentsCount || 0),
+          sharesCount: Number(m.sharesCount || 0),
+          reportsCount: reportCounts.get(id) || 0,
+          viewsCount: Number(p.views_count || 0),
+          durationSeconds: p.duration_seconds != null ? Number(p.duration_seconds) : null,
+          thumbnailUrl: (firstMedia.thumbnail_url as string) || (firstMedia.cdn_url as string) || null,
+          moderationStatus: modStatus,
+        };
       });
       const flaggedCount = posts.filter((p) => p.moderationStatus === 'flagged').length;
       if (statusFilter !== 'all') {
@@ -341,18 +482,34 @@ export const adminConsoleController = {
   // ===== SHORTS & VISION HUB =====
   async listVideos(_req: Request, res: Response, next: NextFunction) {
     try {
-      const [shortsData, visionData, overrides] = await Promise.all([
+      const [shortsData, visionData, overrides, authorMap] = await Promise.all([
         safeInternal<{ posts?: Array<Record<string, unknown>> }>(`${POSTS_SERVICE_URL}/internal/posts/query?type=short&limit=30`, { posts: [] }),
         safeInternal<{ posts?: Array<Record<string, unknown>> }>(`${POSTS_SERVICE_URL}/internal/posts/query?type=vision&limit=30`, { posts: [] }),
         db('admin_entity_overrides').where({ entity_type: 'video' }),
+        buildAuthorMap(),
       ]);
       const ovMap = new Map<string, Record<string, unknown>>();
       for (const o of overrides as Array<Record<string, unknown>>) ovMap.set(String(o.entity_id), o);
 
-      const videos = [...(shortsData.posts || []), ...(visionData.posts || [])].map((v) => {
-        const ov = ovMap.get(String(v.id));
+      const rawVideos = [...(shortsData.posts || []), ...(visionData.posts || [])];
+      const metricsMap = await fetchEngagementMetricsBatch(rawVideos.map((v) => String(v.id)));
+
+      const videos = rawVideos.map((v) => {
+        const id = String(v.id);
+        const ov = ovMap.get(id);
+        const m = metricsMap[id] || {};
+        const mediaArr = Array.isArray(v.media) ? (v.media as Array<Record<string, unknown>>) : [];
+        const firstMedia = mediaArr[0] || {};
         return {
           ...v,
+          author: authorMap.get(String(v.author_id || '')) || null,
+          viewsCount: Number(v.views_count || 0),
+          durationSeconds: v.duration_seconds != null ? Number(v.duration_seconds) : null,
+          thumbnailUrl: (firstMedia.thumbnail_url as string) || (firstMedia.cdn_url as string) || null,
+          videoUrl: (firstMedia.hls_url as string) || (firstMedia.cdn_url as string) || null,
+          likesCount: Number(m.likesCount || 0),
+          commentsCount: Number(m.commentsCount || 0),
+          sharesCount: Number(m.sharesCount || 0),
           reviewStatus: String(ov?.status || 'approved'),
           isFeatured: Boolean(ov?.is_featured),
         };

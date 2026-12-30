@@ -1,16 +1,47 @@
 import type { Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
-import { AUTH_SERVICE_URL, ENGAGEMENT_SERVICE_URL, POSTS_SERVICE_URL } from '../config';
+import { AUTH_SERVICE_URL, ENGAGEMENT_SERVICE_URL, POSTS_SERVICE_URL, SOCIAL_SERVICE_URL } from '../config';
 import { AuditLogModel } from '../models/auditLog';
 import { internalFetch } from '../services/internalClient';
 
 export const moderationController = {
   async listUsers(req: Request, res: Response, next: NextFunction) {
     try {
-      const limit = Number(req.query.limit || 50);
-      const offset = Number(req.query.offset || 0);
-      const data = await internalFetch(`${AUTH_SERVICE_URL}/internal/users?limit=${limit}&offset=${offset}`);
-      res.json(data);
+      const limit = Math.min(Number(req.query.limit || 50), 200);
+      const offset = Math.max(Number(req.query.offset || 0), 0);
+      const data = (await internalFetch(`${AUTH_SERVICE_URL}/internal/users?limit=${limit}&offset=${offset}`)) as {
+        success?: boolean;
+        total?: number;
+        users?: Array<Record<string, unknown>>;
+      };
+      const rawUsers = data.users || [];
+      const enriched = await Promise.all(
+        rawUsers.map(async (u) => {
+          try {
+            const statsRes = await fetch(`${SOCIAL_SERVICE_URL}/api/social/stats/${u.id}`, {
+              signal: AbortSignal.timeout(1500),
+            });
+            if (statsRes.ok) {
+              const stats = (await statsRes.json()) as { followersCount?: number; followingCount?: number };
+              return {
+                ...u,
+                followersCount: Number(stats.followersCount || 0),
+                followingCount: Number(stats.followingCount || 0),
+              };
+            }
+          } catch {
+            // fallback to 0
+          }
+          return { ...u, followersCount: 0, followingCount: 0 };
+        })
+      );
+      res.json({
+        success: true,
+        total: Number(data.total ?? enriched.length),
+        limit,
+        offset,
+        users: enriched,
+      });
     } catch (err) {
       next(err);
     }
