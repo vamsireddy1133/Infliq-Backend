@@ -292,7 +292,7 @@ export const adminConsoleController = {
             { reports: [] }
           ),
           db('admin_invoices').orderBy('issued_at', 'desc').limit(10),
-          db('admin_invoices').where({ status: 'paid' }).sum('amount as total').first(),
+          db('admin_invoices').where({ status: 'paid' }).sum('amount_cents as total').first(),
           db('admin_live_streams').where({ status: 'live' }),
           AuditLogModel.listRecent(10),
           db('admin_entity_overrides').where({ entity_type: 'post', status: 'flagged' }).count('* as cnt').first(),
@@ -303,7 +303,7 @@ export const adminConsoleController = {
       const totalUsers = Number(usersData.total ?? users.length);
       const activeCreators = users.filter((u) => String(u.account_status || 'active') === 'active').length;
       const openReports = (reportsData.reports || []).length;
-      const monthlyRevenue = Number((paidInvoicesSum as { total?: string | number } | undefined)?.total || 0);
+      const monthlyRevenue = Math.round(Number((paidInvoicesSum as { total?: string | number } | undefined)?.total || 0) / 100);
       const revenueGoalPercent = monthlyRevenue > 0 ? Math.min(100, Math.round((monthlyRevenue / 100000) * 100)) : 0;
 
       // Real top cities grouped from active user locations
