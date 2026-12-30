@@ -1,7 +1,7 @@
 import bcrypt from 'bcryptjs';
 import type { Request, Response, NextFunction } from 'express';
 import { HttpError, signAccessToken, timingSafeEqualStr } from '@infliq/shared';
-import { ADMIN_JWT_SECRET } from '../config';
+import { ADMIN_JWT_SECRET, db } from '../config';
 import { adminBootstrapSchema, adminLoginSchema, AdminModel } from '../models/admin';
 
 export const adminAuthController = {
@@ -45,13 +45,22 @@ export const adminAuthController = {
       if (!admin || !(await bcrypt.compare(password, admin.password_hash))) {
         throw new HttpError(401, 'Invalid admin credentials', 'UNAUTHORIZED');
       }
+      const now = new Date();
+      await db('admins').where({ id: admin.id }).update({ last_login_at: now });
       const accessToken = signAccessToken(
         { sub: admin.id, username: admin.email, role: 'admin' },
         ADMIN_JWT_SECRET
       );
       res.json({
         success: true,
-        admin: { id: admin.id, email: admin.email, name: admin.name, role: admin.role },
+        admin: {
+          id: admin.id,
+          email: admin.email,
+          name: admin.name,
+          role: admin.role,
+          lastLoginAt: now.toISOString(),
+          previousLoginAt: admin.last_login_at || null,
+        },
         accessToken,
       });
     } catch (err) {
