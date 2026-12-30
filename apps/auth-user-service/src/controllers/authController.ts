@@ -332,6 +332,7 @@ export const authController = {
       let emailVerified = false;
       let savedEmail: string | null = normalizedEmail || null;
       let savedPhone: string | null = normalizedPhone || null;
+      let emailVerificationRequired = false;
 
       if (data.firebaseIdToken) {
         // Real-time Firebase Phone Auth verification
@@ -342,9 +343,12 @@ export const authController = {
         }
         savedPhone = fbPhone;
         phoneVerified = true;
-        // Do not save an unverified email during phone-only signup (prevents email-slot exhaustion & reset hijack)
-        savedEmail = fb.email ? fb.email.trim().toLowerCase() : null;
+        // Only persist Firebase email when email_verified === true in the token
+        savedEmail = fb.email && fb.emailVerified ? fb.email.trim().toLowerCase() : null;
         emailVerified = Boolean(savedEmail);
+        if (normalizedEmail && !savedEmail) {
+          emailVerificationRequired = true;
+        }
       }
 
       if (savedPhone && phoneVerified) {
@@ -407,6 +411,12 @@ export const authController = {
         sessionId: issued.sessionId,
         accessToken: issued.accessToken,
         refreshToken: issued.refreshToken,
+        ...(emailVerificationRequired
+          ? {
+              emailVerificationRequired: true,
+              message: 'Account created with verified phone. Verify your email in Settings to link it.',
+            }
+          : {}),
       });
     } catch (err) {
       next(err);
@@ -657,8 +667,11 @@ export const authController = {
         if (!targetUser) {
           throw new HttpError(403, 'Selected account does not belong to this verified contact', 'FORBIDDEN');
         }
-      } else if (exactUsernameMatch) {
-        // User typed their exact username -> reset that account directly without redundant picker
+      } else if (isDirectUsername) {
+        // When a username was explicitly typed, NEVER fall back to a different account sharing the same contact
+        if (!exactUsernameMatch) {
+          throw new HttpError(403, 'Reset code does not match the requested username', 'FORBIDDEN');
+        }
         targetUser = exactUsernameMatch;
       } else if (activeUsers.length === 1) {
         targetUser = activeUsers[0];
@@ -837,7 +850,7 @@ export const authController = {
       const idToken = String(req.body?.idToken || '').trim();
       if (!idToken) throw new HttpError(400, 'Missing Firebase idToken', 'BAD_REQUEST');
 
-      const { uid, phoneNumber, email } = await verifyFirebasePhoneToken(idToken);
+      const { uid, phoneNumber, email, emailVerified: fbEmailVerified } = await verifyFirebasePhoneToken(idToken);
       const normalizedPhone = normalizePhone(phoneNumber);
       const existingUsers = (await AuthModel.findAllByContact(normalizedPhone)) as Array<Record<string, unknown>>;
       const wantsCreateNew = Boolean(req.body?.createNew);
@@ -867,8 +880,9 @@ export const authController = {
         }
 
         const validatedUsername = usernameValidator.parse(requestedUsername).toLowerCase();
-        // Only save email if it was verified by Firebase token (never save unverified req.body.email)
-        const validatedEmail = email ? z.string().email().parse(email.trim().toLowerCase()) : null;
+        // Only save email if Firebase token explicitly marks email_verified === true
+        const validatedEmail = email && fbEmailVerified ? z.string().email().parse(email.trim().toLowerCase()) : null;
+        const emailVerificationRequired = Boolean(req.body?.email && !validatedEmail);
 
         const usernameTaken = await AuthModel.findByUsername(validatedUsername);
         if (usernameTaken) {
@@ -908,6 +922,12 @@ export const authController = {
           sessionId: issued.sessionId,
           accessToken: issued.accessToken,
           refreshToken: issued.refreshToken,
+          ...(emailVerificationRequired
+            ? {
+                emailVerificationRequired: true,
+                message: 'Account created with verified phone. Verify your email in Settings to link it.',
+              }
+            : {}),
         });
         return;
       }

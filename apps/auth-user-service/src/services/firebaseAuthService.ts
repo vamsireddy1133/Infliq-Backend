@@ -40,6 +40,7 @@ export interface VerifiedFirebasePhone {
   uid: string;
   phoneNumber: string;
   email?: string;
+  emailVerified: boolean;
 }
 
 export async function verifyFirebasePhoneToken(idToken: string): Promise<VerifiedFirebasePhone> {
@@ -53,6 +54,7 @@ export async function verifyFirebasePhoneToken(idToken: string): Promise<Verifie
       uid: decoded.uid,
       phoneNumber: decoded.phone_number,
       email: decoded.email,
+      emailVerified: Boolean(decoded.email_verified),
     };
   } catch (err) {
     if (err instanceof HttpError) throw err;

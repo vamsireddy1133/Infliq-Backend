@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import { z } from 'zod';
+import { HttpError } from '@infliq/shared';
 import { db } from '../config';
 
 const RESERVED_USERNAMES = new Set([
@@ -308,10 +309,11 @@ export const AuthModel = {
           .count('* as cnt')
           .first();
         if (Number(row?.cnt || 0) >= MAX_ACCOUNTS_PER_CONTACT) {
-          const err = new Error(`Maximum ${MAX_ACCOUNTS_PER_CONTACT} accounts allowed per email address`) as Error & { statusCode?: number; code?: string };
-          err.statusCode = 409;
-          err.code = 'ACCOUNT_LIMIT_REACHED';
-          throw err;
+          throw new HttpError(
+            409,
+            `Maximum ${MAX_ACCOUNTS_PER_CONTACT} accounts allowed per email address`,
+            'ACCOUNT_LIMIT_REACHED'
+          );
         }
       }
       if (data.phone && data.phone_verified) {
@@ -329,10 +331,11 @@ export const AuthModel = {
           .count('* as cnt')
           .first();
         if (Number(row?.cnt || 0) >= MAX_ACCOUNTS_PER_CONTACT) {
-          const err = new Error(`Maximum ${MAX_ACCOUNTS_PER_CONTACT} accounts allowed per phone number`) as Error & { statusCode?: number; code?: string };
-          err.statusCode = 409;
-          err.code = 'ACCOUNT_LIMIT_REACHED';
-          throw err;
+          throw new HttpError(
+            409,
+            `Maximum ${MAX_ACCOUNTS_PER_CONTACT} accounts allowed per phone number`,
+            'ACCOUNT_LIMIT_REACHED'
+          );
         }
       }
       const [user] = await trx('users').insert(data).returning('*');
