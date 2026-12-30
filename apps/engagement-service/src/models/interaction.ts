@@ -188,18 +188,19 @@ export const InteractionModel = {
     });
   },
 
-  async likeComment(commentId: string, userId: string): Promise<number> {
+  async likeComment(commentId: string, userId: string): Promise<{ likesCount: number; isNewLike: boolean }> {
     return db.transaction(async (trx) => {
       const inserted = await trx('comment_likes')
         .insert({ comment_id: commentId, user_id: userId })
         .onConflict(['comment_id', 'user_id'])
         .ignore()
         .returning('*');
-      if (inserted.length > 0) {
+      const isNewLike = inserted.length > 0;
+      if (isNewLike) {
         await trx('comments').where({ id: commentId }).increment('likes_count', 1);
       }
       const row = await trx('comments').select('likes_count').where({ id: commentId }).first();
-      return Math.max(Number(row?.likes_count || 0), 0);
+      return { likesCount: Math.max(Number(row?.likes_count || 0), 0), isNewLike };
     });
   },
 

@@ -27,7 +27,9 @@ export async function startNotificationConsumer(): Promise<KafkaConsumerHandle |
             targetId: p.postId ? String(p.postId) : null,
           });
           break;
-        case 'post.commented':
+        case 'post.commented': {
+          const postId = p.postId ? String(p.postId) : '';
+          const commentId = p.commentId ? String(p.commentId) : '';
           await dispatchNotification({
             userId: recipientId,
             actorId,
@@ -35,10 +37,14 @@ export async function startNotificationConsumer(): Promise<KafkaConsumerHandle |
             title: 'New Comment',
             body: p.preview ? `{actor} commented: ${String(p.preview).slice(0, 80)}` : '{actor} commented on your post',
             targetType: 'post',
-            targetId: p.postId ? String(p.postId) : null,
+            targetId: postId || null,
+            data: { ...(postId ? { postId } : {}), ...(commentId ? { commentId } : {}) },
           });
           break;
-        case 'comment.replied':
+        }
+        case 'comment.replied': {
+          const postId = p.postId ? String(p.postId) : '';
+          const commentId = p.commentId ? String(p.commentId) : '';
           await dispatchNotification({
             userId: recipientId,
             actorId,
@@ -46,9 +52,26 @@ export async function startNotificationConsumer(): Promise<KafkaConsumerHandle |
             title: 'New Reply',
             body: p.preview ? `{actor} replied: ${String(p.preview).slice(0, 80)}` : '{actor} replied to your comment',
             targetType: 'post',
-            targetId: p.postId ? String(p.postId) : null,
+            targetId: postId || null,
+            data: { ...(postId ? { postId } : {}), ...(commentId ? { commentId } : {}) },
           });
           break;
+        }
+        case 'comment.liked': {
+          const postId = p.postId ? String(p.postId) : '';
+          const commentId = p.commentId ? String(p.commentId) : '';
+          await dispatchNotification({
+            userId: recipientId,
+            actorId,
+            type: 'comment_like',
+            title: 'Comment Liked',
+            body: p.preview ? `{actor} liked your comment: ${String(p.preview).slice(0, 80)}` : '{actor} liked your comment',
+            targetType: 'post',
+            targetId: postId || null,
+            data: { ...(postId ? { postId } : {}), ...(commentId ? { commentId } : {}) },
+          });
+          break;
+        }
         case 'user.followed':
           await dispatchNotification({
             userId: recipientId,

@@ -53,7 +53,7 @@ async function getUserNotificationPrefs(userId: string): Promise<UserNotifPrefs 
 function shouldSendPushForType(type: string, prefs: UserNotifPrefs | null): boolean {
   if (!prefs || type === 'system') return true;
   if (prefs.pauseAll) return false;
-  if (type === 'like' || type === 'comment' || type === 'reply') return prefs.pushLikesComments;
+  if (type === 'like' || type === 'comment' || type === 'reply' || type === 'comment_like') return prefs.pushLikesComments;
   if (type === 'follow' || type === 'follow_request' || type === 'follow_accepted') return prefs.pushFollowersRequests;
   if (type === 'message' || type === 'call' || type === 'share') return prefs.pushMessagesCalls;
   if (type === 'live') return prefs.pushLiveVideo;

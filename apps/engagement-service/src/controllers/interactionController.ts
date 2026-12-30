@@ -339,7 +339,14 @@ export const interactionController = {
             KAFKA_TOPICS.ENGAGEMENT_EVENTS,
             notifyRecipientId,
             parentId ? 'comment.replied' : 'post.commented',
-            { actorId: authorId, recipientId: notifyRecipientId, postId, preview: body.slice(0, 80) }
+            {
+              actorId: authorId,
+              recipientId: notifyRecipientId,
+              postId,
+              commentId: String(comment.id),
+              ...(parentId ? { parentCommentId: parentId } : {}),
+              preview: body.slice(0, 80),
+            }
           )
           .catch((err) => logger.warn('Failed to publish comment event', { error: err instanceof Error ? err.message : String(err) }));
       }
@@ -514,7 +521,23 @@ export const interactionController = {
   async likeComment(req: Request, res: Response, next: NextFunction) {
     try {
       const commentId = assertUuid(req.params.commentId, 'commentId');
-      const likesCount = await InteractionModel.likeComment(commentId, req.user!.sub);
+      const actorId = req.user!.sub;
+      const comment = await InteractionModel.findCommentById(commentId);
+      if (!comment) throw new HttpError(404, 'Comment not found', 'NOT_FOUND');
+
+      const { likesCount, isNewLike } = await InteractionModel.likeComment(commentId, actorId);
+      const recipientId = String(comment.author_id);
+      if (isNewLike && recipientId && recipientId !== actorId) {
+        kafkaProducer
+          .publishEvent(KAFKA_TOPICS.ENGAGEMENT_EVENTS, recipientId, 'comment.liked', {
+            actorId,
+            recipientId,
+            postId: String(comment.post_id),
+            commentId,
+            preview: String(comment.body || '').slice(0, 80),
+          })
+          .catch((err) => logger.warn('Failed to publish comment.liked', { error: err instanceof Error ? err.message : String(err) }));
+      }
       res.json({ success: true, liked: true, likesCount });
     } catch (err) {
       next(err);
