@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { assertUuid, getUserSummaries, HttpError } from '@infliq/shared';
 import { db, redis } from '../config';
 import { MediaModel } from '../models/media';
-import { createPostSchema, extractHashtagsFromText, PostModel } from '../models/post';
+import { createPostSchema, extractHashtagsFromText, PostModel, resolveAudioTrack } from '../models/post';
 
 const createHighlightSchema = z.object({
   title: z.string().min(1).max(80),
@@ -410,6 +410,7 @@ export const extendedFeaturesController = {
       const mergedHashtags = Array.from(
         new Set([...input.hashtags.map((h) => h.replace(/^#/, '').toLowerCase()), ...extractHashtagsFromText(input.caption)])
       );
+      const resolvedAudio = await resolveAudioTrack(input.audioTrack);
       const [draft] = await db('posts')
         .insert({
           author_id: req.user!.sub,
@@ -422,6 +423,7 @@ export const extendedFeaturesController = {
           media_ids: JSON.stringify(input.mediaIds),
           location: input.location,
           tagged_user_ids: JSON.stringify(input.taggedUserIds),
+          audio_track: resolvedAudio ? JSON.stringify(resolvedAudio) : null,
           visibility: input.visibility,
           status: 'draft',
           is_draft: true,
@@ -491,6 +493,7 @@ export const extendedFeaturesController = {
         throw new HttpError(400, 'scheduledFor must be a valid future ISO timestamp', 'BAD_REQUEST');
       }
       const input = createPostSchema.parse(req.body);
+      const resolvedAudio = await resolveAudioTrack(input.audioTrack);
       const [post] = await db('posts')
         .insert({
           author_id: req.user!.sub,
@@ -502,6 +505,8 @@ export const extendedFeaturesController = {
           hashtags: JSON.stringify(input.hashtags),
           media_ids: JSON.stringify(input.mediaIds),
           location: input.location,
+          tagged_user_ids: JSON.stringify(input.taggedUserIds),
+          audio_track: resolvedAudio ? JSON.stringify(resolvedAudio) : null,
           visibility: input.visibility,
           status: 'scheduled',
           scheduled_for: scheduledFor,

@@ -18,9 +18,15 @@ export const createPostSchema = z
     audioTrack: z
       .object({
         id: z.string().max(80).optional(),
-        title: z.string().max(120),
+        title: z.string().max(120).optional(),
         artist: z.string().max(120).optional(),
         url: z.string().url().optional(),
+        audioUrl: z.string().url().optional(),
+        audio_url: z.string().url().optional(),
+        startSeconds: z.number().min(0).max(3600).optional(),
+        endSeconds: z.number().min(0).max(3600).optional(),
+        start: z.number().min(0).max(3600).optional(),
+        end: z.number().min(0).max(3600).optional(),
       })
       .nullable()
       .optional(),
@@ -41,6 +47,13 @@ export const createPostSchema = z
         message: 'Story video duration cannot exceed 60 seconds',
       });
     }
+    if (val.type === 'story' && val.mediaIds.length === 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['mediaIds'],
+        message: 'Stories require at least 1 photo or video',
+      });
+    }
     if (val.type === 'story' && val.mediaIds.length > 1) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
@@ -49,6 +62,41 @@ export const createPostSchema = z
       });
     }
   });
+
+export async function resolveAudioTrack(
+  raw: z.infer<typeof createPostSchema>['audioTrack']
+): Promise<Record<string, unknown> | null> {
+  if (!raw) return null;
+  const startSeconds = raw.startSeconds ?? raw.start ?? 0;
+  const endSeconds = raw.endSeconds ?? raw.end ?? null;
+  const isUuid = raw.id && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(raw.id);
+  if (isUuid) {
+    const track = await db('audio_tracks').where({ id: raw.id }).first().catch(() => null);
+    if (track) {
+      await db('audio_tracks').where({ id: raw.id }).increment('usage_count', 1).catch(() => {});
+      return {
+        id: String(track.id),
+        title: String(track.title),
+        artist: String(track.artist || ''),
+        audio_url: String(track.audio_url),
+        url: String(track.audio_url),
+        startSeconds,
+        endSeconds: endSeconds ?? Number(track.duration_seconds || 30),
+      };
+    }
+  }
+  const url = raw.audio_url || raw.audioUrl || raw.url || null;
+  if (!raw.title && !url && !raw.id) return null;
+  return {
+    id: raw.id || null,
+    title: raw.title || 'Audio Track',
+    artist: raw.artist || '',
+    audio_url: url,
+    url,
+    startSeconds,
+    endSeconds,
+  };
+}
 
 export const updatePostSchema = z.object({
   title: z.string().max(200).optional(),

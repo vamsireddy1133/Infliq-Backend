@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { assertUuid, getInternalServiceToken, getUserSummaries, HttpError, KAFKA_TOPICS } from '@infliq/shared';
 import { kafkaProducer, logger, redis, SOCIAL_SERVICE_URL } from '../config';
 import { MediaModel } from '../models/media';
-import { createPostSchema, extractHashtagsFromText, PostModel, updatePostSchema } from '../models/post';
+import { createPostSchema, extractHashtagsFromText, PostModel, resolveAudioTrack, updatePostSchema } from '../models/post';
 
 async function fetchSocialIds(path: string): Promise<string[]> {
   try {
@@ -170,6 +170,7 @@ export const postController = {
         new Set([...input.hashtags.map((h) => h.replace(/^#/, '').toLowerCase()), ...extractHashtagsFromText(input.caption)])
       ).slice(0, 30);
 
+      const resolvedAudio = await resolveAudioTrack(input.audioTrack);
       const post = await PostModel.create({
         author_id: authorId,
         type: input.type,
@@ -184,7 +185,7 @@ export const postController = {
         lat: input.lat ?? null,
         lng: input.lng ?? null,
         tagged_user_ids: JSON.stringify(input.taggedUserIds),
-        audio_track: input.audioTrack ? JSON.stringify(input.audioTrack) : null,
+        audio_track: resolvedAudio ? JSON.stringify(resolvedAudio) : null,
         filter_metadata: input.filterMetadata ? JSON.stringify(input.filterMetadata) : null,
         community_id: input.communityId || null,
         is_anonymous: isAnonymous,
