@@ -60,7 +60,13 @@ async function attachMedia(posts: Array<Record<string, unknown>>): Promise<Array
   }
   return posts.map((p) => {
     const ids = Array.isArray(p.media_ids) ? (p.media_ids as string[]) : [];
-    return { ...p, media: ids.map((id) => mediaMap.get(String(id))).filter(Boolean) };
+    return {
+      ...p,
+      hideLikeCount: Boolean(p.hide_like_count),
+      hideShareCount: Boolean(p.hide_share_count),
+      commentsDisabled: Boolean(p.comments_disabled),
+      media: ids.map((id) => mediaMap.get(String(id))).filter(Boolean),
+    };
   });
 }
 
