@@ -302,8 +302,27 @@ export const AuthModel = {
   },
 
   /**
-   * Atomic refresh token consumption — prevents concurrent rotation races.
+   * Atomic in-place refresh token rotation — preserves session id, created_at, and expires_at
+   * while preventing concurrent rotation races.
    */
+  async rotateRefreshTokenAtomic(
+    oldTokenHash: string,
+    newTokenHash: string,
+    meta: { ipAddress: string; userAgent: string }
+  ) {
+    const [rotated] = await db('refresh_tokens')
+      .where({ token_hash: oldTokenHash, revoked: false })
+      .andWhere('expires_at', '>', new Date())
+      .update({
+        token_hash: newTokenHash,
+        last_active_at: db.fn.now(),
+        ip_address: meta.ipAddress,
+        user_agent: meta.userAgent,
+      })
+      .returning('*');
+    return rotated || null;
+  },
+
   async consumeRefreshTokenAtomic(tokenHash: string) {
     const [consumed] = await db('refresh_tokens')
       .where({ token_hash: tokenHash, revoked: false })

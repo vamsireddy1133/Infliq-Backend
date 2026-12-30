@@ -689,6 +689,7 @@ export const authController = {
 
       const tokenHash = hashToken(refreshToken);
       const graceKey = `refresh:grace:${tokenHash}`;
+      const usedKey = `refresh:used:${tokenHash}`;
 
       // 8-second grace window handles concurrent 401 refresh storms cleanly without nuclear logout
       const graceCached = await redis.get(graceKey).catch(() => null);
@@ -698,8 +699,31 @@ export const authController = {
         return;
       }
 
-      const record = await AuthModel.consumeRefreshTokenAtomic(tokenHash);
-      if (!record) {
+      const user = await ProfileModel.findById(decoded.sub);
+      if (!user || user.account_status !== 'active') {
+        throw new HttpError(403, 'Account unavailable', 'ACCOUNT_RESTRICTED');
+      }
+
+      // Pre-compute the new refresh token with remaining TTL (will match DB expires_at)
+      const remainingExpSec = decoded.exp
+        ? Math.max(60, decoded.exp - Math.floor(Date.now() / 1000))
+        : 30 * 86400;
+      const basePayload = {
+        sub: String(user.id),
+        username: String(user.username),
+        role: String(user.role || 'user') as JwtUserPayload['role'],
+      };
+      const refreshExp = remainingExpSec > 8 * 86400 ? '30d' : '7d';
+      const newRefreshToken = signRefreshToken(basePayload, refreshExp);
+      const newTokenHash = hashToken(newRefreshToken);
+
+      // Atomic in-place rotation keeps the SAME session id, created_at, and expires_at
+      const rotated = await AuthModel.rotateRefreshTokenAtomic(tokenHash, newTokenHash, {
+        ipAddress: String(req.ip || req.socket.remoteAddress || '').slice(0, 64),
+        userAgent: String(req.headers['user-agent'] || '').slice(0, 400),
+      });
+
+      if (!rotated) {
         // Wait briefly for an in-flight concurrent request to populate the 8s grace cache
         for (const delayMs of [60, 120, 200]) {
           await new Promise((r) => setTimeout(r, delayMs));
@@ -710,35 +734,30 @@ export const authController = {
             return;
           }
         }
-        const existing = await AuthModel.findRefreshTokenAnyState(tokenHash);
-        if (existing && existing.revoked) {
-          await AuthModel.revokeAllUserSessions(String(existing.user_id));
-          await revokeAllUserAccessTokens(redis, String(existing.user_id));
+        const reusedUserId = await redis.get(usedKey).catch(() => null);
+        const existing = reusedUserId ? null : await AuthModel.findRefreshTokenAnyState(tokenHash);
+        const compromisedUserId = reusedUserId || (existing && existing.revoked ? String(existing.user_id) : null);
+        if (compromisedUserId) {
+          await AuthModel.revokeAllUserSessions(compromisedUserId);
+          await revokeAllUserAccessTokens(redis, compromisedUserId);
           throw new HttpError(401, 'Refresh token reuse detected. All sessions revoked.', 'TOKEN_REUSE_DETECTED');
         }
         throw new HttpError(401, 'Refresh token revoked or expired', 'UNAUTHORIZED');
       }
 
-      const user = await ProfileModel.findById(decoded.sub);
-      if (!user || user.account_status !== 'active') {
-        throw new HttpError(403, 'Account unavailable', 'ACCOUNT_RESTRICTED');
-      }
-
-      const originalDurationMs = new Date(record.expires_at).getTime() - new Date(record.created_at).getTime();
-      const rememberMe = originalDurationMs > 8 * 86400 * 1000;
-      const issued = await issueSessionAndTokens(user, rememberMe, {
-        deviceName: record.device_name,
-        deviceType: record.device_type,
-        ipAddress: String(req.ip || record.ip_address || ''),
-        userAgent: String(req.headers['user-agent'] || record.user_agent || ''),
-      });
+      const summary = toUserSummary(user);
+      await syncUserSummaryCache(summary);
+      const accessToken = signAccessToken({ ...basePayload, sid: String(rotated.id) });
 
       const responsePayload = {
-        sessionId: issued.sessionId,
-        accessToken: issued.accessToken,
-        refreshToken: issued.refreshToken,
+        sessionId: String(rotated.id),
+        accessToken,
+        refreshToken: newRefreshToken,
       };
-      await redis.set(graceKey, JSON.stringify(responsePayload), 'EX', 8).catch(() => {});
+      await Promise.all([
+        redis.set(graceKey, JSON.stringify(responsePayload), 'EX', 8).catch(() => {}),
+        redis.set(usedKey, String(user.id), 'EX', Math.min(remainingExpSec, 30 * 86400)).catch(() => {}),
+      ]);
 
       res.json({ success: true, ...responsePayload });
     } catch (err) {
