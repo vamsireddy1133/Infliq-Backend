@@ -85,7 +85,7 @@ export async function issueOtp(
   const isEmailTarget = norm.includes('@');
   const channel: 'email' | 'phone' = isEmailTarget ? 'email' : 'phone';
   const smtpReady = isEmailTarget && isSmtpConfigured();
-  const staticOtp = process.env.STATIC_OTP_CODE?.trim();
+  const staticOtp = process.env.NODE_ENV !== 'production' ? process.env.STATIC_OTP_CODE?.trim() : '';
   const code = smtpReady ? String(crypto.randomInt(100000, 999999)) : staticOtp || String(crypto.randomInt(100000, 999999));
 
   await redis.set(otpKey(purpose, norm), hashOtp(code), 'EX', OTP_TTL_SECONDS);
