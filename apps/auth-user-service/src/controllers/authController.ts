@@ -42,7 +42,7 @@ import {
   verifyAndConsumeOtp,
   verifyOtpStep,
 } from '../services/otpService';
-import { sendSecurityAlertEmail } from '../services/emailService';
+import { sendSecurityAlertEmail, sendWelcomeEmail } from '../services/emailService';
 import { verifyFirebasePhoneToken } from '../services/firebaseAuthService';
 import { syncUserSummaryCache } from '../services/userCacheService';
 import { z } from 'zod';
@@ -418,6 +418,15 @@ export const authController = {
 
       const meta = getClientMeta(req, data);
       const issued = await issueSessionAndTokens(user, true, meta);
+
+      if (savedEmail && emailVerified) {
+        void sendWelcomeEmail(savedEmail, String(user.name || normalizedUsername), normalizedUsername).catch((err) =>
+          logger.warn('Failed to send welcome email on register', {
+            userId: user.id,
+            error: err instanceof Error ? err.message : String(err),
+          })
+        );
+      }
 
       res.status(201).json({
         success: true,
@@ -928,6 +937,16 @@ export const authController = {
         });
 
         const issued = await issueSessionAndTokens(newUser, true, meta);
+
+        if (validatedEmail) {
+          void sendWelcomeEmail(validatedEmail, String(newUser.name || validatedUsername), validatedUsername).catch((err) =>
+            logger.warn('Failed to send welcome email on firebase signup', {
+              userId: newUser.id,
+              error: err instanceof Error ? err.message : String(err),
+            })
+          );
+        }
+
         res.status(201).json({
           success: true,
           isNewUser: true,

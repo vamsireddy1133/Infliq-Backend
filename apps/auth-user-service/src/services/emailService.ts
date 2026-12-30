@@ -110,3 +110,59 @@ export async function sendSecurityAlertEmail(to: string, subject: string, bodyTe
   logger.info('Security alert email sent via SMTP', { to, subject });
   return true;
 }
+
+function escapeHtml(raw: string): string {
+  return String(raw || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+export async function sendWelcomeEmail(to: string, name: string, username: string): Promise<boolean> {
+  const tx = getTransporter();
+  if (!tx) {
+    logger.info('SMTP not configured; skipping welcome email', { to, username });
+    return false;
+  }
+
+  const displayName = escapeHtml(name || username);
+  const safeUsername = escapeHtml(username);
+  const appUrl = (process.env.APP_WEB_URL || 'https://infliq-live.vercel.app').replace(/\/$/, '');
+  const from = process.env.EMAIL_FROM?.trim() || `INFLIQ <${process.env.SMTP_USER!.trim()}>`;
+  const subject = `Welcome to INFLIQ, @${username}!`;
+
+  const html = `
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 520px; margin: 0 auto; padding: 32px 28px; background: #ffffff; border: 1px solid #e5e7eb; border-radius: 16px;">
+      <div style="text-align: center; margin-bottom: 24px;">
+        <span style="display: inline-block; padding: 9px 22px; border-radius: 999px; background: linear-gradient(135deg, #13197D, #5F03FF); color: #ffffff; font-weight: 700; font-size: 17px; letter-spacing: 1.2px;">INFLIQ</span>
+      </div>
+      <h1 style="margin: 0 0 10px; color: #111827; font-size: 22px; text-align: center;">Welcome to INFLIQ, ${displayName}!</h1>
+      <p style="margin: 0 0 22px; color: #4b5563; font-size: 15px; line-height: 1.6; text-align: center;">
+        Your account <strong style="color: #5F03FF;">@${safeUsername}</strong> is all set. A place to connect, share what inspires you, and discover creators &amp; communities that matter.
+      </p>
+      <div style="background: #f8f7ff; border: 1px solid #e9e4ff; border-radius: 12px; padding: 18px 20px; margin-bottom: 24px;">
+        <p style="margin: 0 0 10px; color: #111827; font-size: 14px; font-weight: 600;">Get started in seconds:</p>
+        <ul style="margin: 0; padding-left: 18px; color: #4b5563; font-size: 14px; line-height: 1.8;">
+          <li><strong>Share your world</strong> — post photos, 24h Stories, Shorts, Vision videos, or anonymous Ghost Notes.</li>
+          <li><strong>Follow &amp; Discover</strong> — explore trending hashtags, local events, debates, and communities.</li>
+          <li><strong>Make it yours</strong> — complete your profile, customize privacy, and enable 2FA in Settings.</li>
+        </ul>
+      </div>
+      <div style="text-align: center; margin-bottom: 24px;">
+        <a href="${appUrl}" style="display: inline-block; padding: 12px 28px; border-radius: 10px; background: linear-gradient(135deg, #13197D, #5F03FF); color: #ffffff; text-decoration: none; font-weight: 600; font-size: 15px;">Open INFLIQ</a>
+      </div>
+      <p style="margin: 0; color: #9ca3af; font-size: 12px; text-align: center; line-height: 1.5;">
+        Need help? Reach out anytime at <a href="mailto:support@infliq.app" style="color: #5F03FF; text-decoration: none;">support@infliq.app</a>.<br/>
+        &copy; ${new Date().getFullYear()} INFLIQ. All rights reserved.
+      </p>
+    </div>
+  `;
+
+  const text = `Welcome to INFLIQ, ${name || username}!\n\nYour account @${username} is ready.\n\nGet started:\n- Share photos, 24h Stories, Shorts, Vision videos, or anonymous Ghost Notes\n- Follow creators & explore trending hashtags, events, debates, and communities\n- Complete your profile & customize privacy in Settings\n\nOpen INFLIQ: ${appUrl}\n\nNeed help? Email support@infliq.app`;
+
+  await tx.sendMail({ from, to, subject, text, html });
+  logger.info('Welcome email sent via SMTP', { to, username });
+  return true;
+}
