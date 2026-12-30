@@ -125,27 +125,30 @@ export const feedController = {
         .sort((a, b) => new Date(String(b.created_at)).getTime() - new Date(String(a.created_at)).getTime())
         .slice(0, limit);
 
-      // Instagram-style "For You" suggested public feed fallback for new accounts with 0 following posts
+      // Instagram-style "For You" suggested public feed backfill for new/low-follow accounts
+      // so posting 1 own post doesn't collapse the entire For You feed down to 1 item
       let isSuggestedFallback = false;
-      if (posts.length === 0 && !timelineExists) {
+      if ((posts.length === 0 && !timelineExists) || (offset === 0 && posts.length < limit && (followingCount ?? 0) === 0)) {
         const { posts: publicPosts } = await fetchCachedChannelPosts({
           cacheKey: `feed:channel:explore:all:${offset}:${limit}`,
           limit,
           offset,
           bypassCache: refresh,
         });
-        posts = publicPosts
-          .filter((p) => {
-            const authorId = String(p.author_id || '');
-            if (authorId && authorId !== userId && (blockedSet.has(authorId) || mutedSet.has(authorId))) return false;
-            if (p.visibility !== 'public' && authorId !== userId) return false;
-            if (p.is_anonymous && authorId !== userId) return false;
-            if (p.type === 'story') return false;
-            return true;
-          })
-          .slice(0, limit);
-        if (posts.length > 0) {
-          source = 'suggested_for_you';
+        const seenIds = new Set(posts.map((p) => String(p.id)));
+        const suggested = publicPosts.filter((p) => {
+          const id = String(p.id);
+          if (seenIds.has(id)) return false;
+          const authorId = String(p.author_id || '');
+          if (authorId && authorId !== userId && (blockedSet.has(authorId) || mutedSet.has(authorId))) return false;
+          if (p.visibility !== 'public' && authorId !== userId) return false;
+          if (p.is_anonymous && authorId !== userId) return false;
+          if (p.type === 'story') return false;
+          return true;
+        });
+        if (suggested.length > 0) {
+          posts = [...posts, ...suggested].slice(0, limit);
+          source = posts.length === suggested.length ? 'suggested_for_you' : 'following_plus_suggested';
           isSuggestedFallback = true;
         }
       }
