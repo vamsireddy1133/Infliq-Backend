@@ -31,7 +31,11 @@ async function checkSocialFlag(path: string, key: string): Promise<boolean> {
   }
 }
 
-export async function assertCanAccessPost(post: Record<string, unknown>, viewerId?: string): Promise<void> {
+export async function assertCanAccessPost(
+  post: Record<string, unknown>,
+  viewerId?: string,
+  { allowExpired = false }: { allowExpired?: boolean } = {}
+): Promise<void> {
   const authorId = String(post.author_id);
   const isOwner = Boolean(viewerId && viewerId === authorId);
   if (isOwner) return;
@@ -42,7 +46,7 @@ export async function assertCanAccessPost(post: Record<string, unknown>, viewerI
   }
 
   // Expired stories / ephemeral posts are hidden from non-owners
-  if (post.expires_at && new Date(String(post.expires_at)).getTime() <= Date.now()) {
+  if (!allowExpired && post.expires_at && new Date(String(post.expires_at)).getTime() <= Date.now()) {
     throw new HttpError(404, 'Post has expired', 'EXPIRED');
   }
 

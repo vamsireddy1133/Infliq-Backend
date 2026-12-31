@@ -251,6 +251,14 @@ export const PostModel = {
       .andWhere((qb) => qb.whereNull('expires_at').orWhere('expires_at', '>', new Date()));
   },
 
+  /** What access checks need, archived posts included so owners keep access to their own. */
+  findAccessRows(postIds: string[]) {
+    return db('posts')
+      .whereIn('id', postIds)
+      .andWhere({ status: 'published' })
+      .select('id', 'author_id', 'type', 'visibility', 'is_anonymous', 'is_archived', 'community_id', 'expires_at', 'comments_disabled');
+  },
+
   findPublishedByIds(postIds: string[]) {
     return db('posts').whereIn('id', postIds).andWhere({ status: 'published', is_archived: false });
   },

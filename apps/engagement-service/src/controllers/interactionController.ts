@@ -1,6 +1,7 @@
 import type { Request, Response, NextFunction } from 'express';
 import { assertUuid, createPostViewerFilter, getInternalServiceToken, getUserSummaries, HttpError, KAFKA_TOPICS } from '@infliq/shared';
 import { kafkaProducer, logger, POSTS_SERVICE_URL, redis } from '../config';
+import { accessiblePostIds, requirePostAccess } from '../services/postAccess';
 import {
   batchMetricsSchema,
   createCommentSchema,
@@ -36,30 +37,12 @@ async function resolvePostMeta(
   }
 }
 
-async function assertNotBlocked(actorId: string, authorId: string): Promise<void> {
-  if (!actorId || !authorId || actorId === authorId) return;
-  try {
-    const res = await fetch(`${SOCIAL_SERVICE_URL}/internal/social/is-blocked?userA=${actorId}&userB=${authorId}`, {
-      headers: { 'x-internal-token': getInternalServiceToken() },
-      signal: AbortSignal.timeout(2500),
-    });
-    if (res.ok) {
-      const data = (await res.json()) as { blocked?: boolean };
-      if (data.blocked) throw new HttpError(403, 'Action not allowed due to block', 'BLOCKED');
-    }
-  } catch (err) {
-    if (err instanceof HttpError) throw err;
-  }
-}
-
 export const interactionController = {
   async likePost(req: Request, res: Response, next: NextFunction) {
     try {
       const postId = assertUuid(req.params.postId, 'postId');
       const actorId = req.user!.sub;
-      const post = await resolvePostMeta(postId);
-      if (!post) throw new HttpError(404, 'Post not found', 'NOT_FOUND');
-      await assertNotBlocked(actorId, String(post.author_id));
+      const post = await requirePostAccess(postId, req.user!.sub);
 
       const { likesCount, isNewLike } = await InteractionModel.like(postId, actorId);
       const recipientId = String(post.author_id);
@@ -93,6 +76,7 @@ export const interactionController = {
       const postId = assertUuid(req.params.postId, 'postId');
       const limit = Math.min(Number(req.query.limit || 30), 100);
       const offset = Math.max(Number(req.query.offset || 0), 0);
+      await requirePostAccess(postId, req.user?.sub);
       const rows = await InteractionModel.listLikers(postId, limit, offset);
       const ids = rows.map((r) => String(r.user_id));
       const summaries = await getUserSummaries(redis, ids);
@@ -105,9 +89,7 @@ export const interactionController = {
   async reactPost(req: Request, res: Response, next: NextFunction) {
     try {
       const postId = assertUuid(req.params.postId, 'postId');
-      const post = await resolvePostMeta(postId);
-      if (!post) throw new HttpError(404, 'Post not found', 'NOT_FOUND');
-      await assertNotBlocked(req.user!.sub, String(post.author_id));
+      await requirePostAccess(postId, req.user!.sub);
       const { reaction } = reactSchema.parse(req.body);
       await InteractionModel.react(postId, req.user!.sub, reaction);
       res.json({ success: true, reaction });
@@ -129,8 +111,7 @@ export const interactionController = {
   async savePost(req: Request, res: Response, next: NextFunction) {
     try {
       const postId = assertUuid(req.params.postId, 'postId');
-      const post = await resolvePostMeta(postId);
-      if (!post) throw new HttpError(404, 'Post not found', 'NOT_FOUND');
+      await requirePostAccess(postId, req.user!.sub);
       await InteractionModel.save(postId, req.user!.sub);
       res.json({ success: true, saved: true });
     } catch (err) {
@@ -258,9 +239,7 @@ export const interactionController = {
   async repostPost(req: Request, res: Response, next: NextFunction) {
     try {
       const postId = assertUuid(req.params.postId, 'postId');
-      const post = await resolvePostMeta(postId);
-      if (!post) throw new HttpError(404, 'Post not found', 'NOT_FOUND');
-      await assertNotBlocked(req.user!.sub, String(post.author_id));
+      await requirePostAccess(postId, req.user!.sub);
       const caption = req.body?.caption ? String(req.body.caption).slice(0, 500) : '';
       const result = await InteractionModel.repost(postId, req.user!.sub, caption);
       res.status(201).json({ success: true, postId, ...result });
@@ -283,8 +262,7 @@ export const interactionController = {
     try {
       const postId = assertUuid(req.params.postId, 'postId');
       const actorId = req.user!.sub;
-      const post = await resolvePostMeta(postId);
-      if (!post) throw new HttpError(404, 'Post not found', 'NOT_FOUND');
+      await requirePostAccess(postId, req.user!.sub);
 
       const { channel, recipientIds } = shareSchema.parse(req.body || {});
       const result = await InteractionModel.recordShare(postId, actorId, channel, recipientIds);
@@ -315,12 +293,10 @@ export const interactionController = {
       const authorId = req.user!.sub;
       const { body, parentId } = createCommentSchema.parse(req.body);
 
-      const post = await resolvePostMeta(postId);
-      if (!post) throw new HttpError(404, 'Post not found', 'NOT_FOUND');
+      const post = await requirePostAccess(postId, req.user!.sub);
       if (post.comments_disabled) {
         throw new HttpError(403, 'Comments are turned off for this post', 'COMMENTS_DISABLED');
       }
-      await assertNotBlocked(authorId, String(post.author_id));
 
       let notifyRecipientId = String(post.author_id);
       if (parentId) {
@@ -370,6 +346,7 @@ export const interactionController = {
       // Default to top-level comments (parent_id IS NULL); pass ?parentId=<uuid> to load replies
       const parentId = req.query.parentId ? assertUuid(String(req.query.parentId), 'parentId') : null;
 
+      await requirePostAccess(postId, req.user?.sub);
       const rows = await InteractionModel.listComments(postId, { parentId, sort, limit, offset });
       const commentIds = rows.map((r) => String(r.id));
       const [summaries, repliesCounts, likedSet] = await Promise.all([
@@ -417,14 +394,13 @@ export const interactionController = {
       const authorId = req.user!.sub;
       const { body, parentId } = createCommentSchema.parse(req.body);
 
-      const story = await resolvePostMeta(storyId);
-      if (!story || story.type !== 'story') {
+      const story = await requirePostAccess(storyId, authorId);
+      if (story.type !== 'story') {
         throw new HttpError(404, 'Story not found', 'NOT_FOUND');
       }
       if (story.expires_at && new Date(story.expires_at).getTime() <= Date.now()) {
         throw new HttpError(410, 'Story has expired', 'STORY_EXPIRED');
       }
-      await assertNotBlocked(authorId, String(story.author_id));
 
       let recipientId = String(story.author_id);
       if (parentId) {
@@ -470,8 +446,8 @@ export const interactionController = {
       const sort = req.query.sort === 'top' ? 'top' : 'newest';
       const parentId = req.query.parentId ? assertUuid(String(req.query.parentId), 'parentId') : null;
 
-      const story = await resolvePostMeta(storyId);
-      if (!story || story.type !== 'story') {
+      const story = await requirePostAccess(storyId, req.user?.sub);
+      if (story.type !== 'story') {
         throw new HttpError(404, 'Story not found', 'NOT_FOUND');
       }
 
@@ -527,6 +503,8 @@ export const interactionController = {
       const comment = await InteractionModel.findCommentById(commentId);
       if (!comment) throw new HttpError(404, 'Comment not found', 'NOT_FOUND');
 
+      await requirePostAccess(String(comment.post_id), actorId);
+
       const { likesCount, isNewLike } = await InteractionModel.likeComment(commentId, actorId);
       const recipientId = String(comment.author_id);
       if (isNewLike && recipientId && recipientId !== actorId) {
@@ -559,7 +537,7 @@ export const interactionController = {
   async batchMetrics(req: Request, res: Response, next: NextFunction) {
     try {
       const { postIds } = batchMetricsSchema.parse(req.body);
-      const metrics = await InteractionModel.getBatchMetrics(postIds, req.user?.sub);
+      const metrics = await InteractionModel.getBatchMetrics(await accessiblePostIds(postIds, req.user?.sub), req.user?.sub);
       res.json({ success: true, metrics });
     } catch (err) {
       next(err);

@@ -14,7 +14,7 @@ export interface ViewerAccessDeps {
 const NO_USER = '00000000-0000-0000-0000-000000000000';
 
 /**
- * Keeps only posts the viewer may see. When an author or community cannot be checked, the post is hidden
+ * Keeps only posts the viewer may see, by post visibility, account privacy and community. When an author or community cannot be checked, the post is hidden
  * rather than risk showing private content. Anonymous posts skip the author check: they name no one.
  */
 export async function filterViewablePosts<T extends PostRow>(posts: T[], viewerId: string | undefined, deps: ViewerAccessDeps): Promise<T[]> {
@@ -28,17 +28,18 @@ export async function filterViewablePosts<T extends PostRow>(posts: T[], viewerI
     Promise.all(communityIds.map(async (id) => [id, await deps.checkCommunity(id, viewerId || NO_USER)] as const)),
   ]);
 
-  const hasPrivateAuthor = authorIds.some((id) => summaries.get(id)?.isPrivate);
-  const following = new Set(viewerId && hasPrivateAuthor ? await deps.loadFollowingIds(viewerId) : []);
+  const needsFollow = (p: T) =>
+    p.visibility === 'followers' || (!p.is_anonymous && Boolean(summaries.get(String(p.author_id))?.isPrivate));
+  const following = new Set(viewerId && others.some(needsFollow) ? await deps.loadFollowingIds(viewerId) : []);
   const openCommunities = new Set(communities.filter(([, c]) => !c.failed && (!c.isPrivate || c.isMember)).map(([id]) => id));
 
   return posts.filter((p) => {
     const authorId = String(p.author_id);
     if (authorId === viewerId) return true;
+    if (p.visibility === 'private') return false;
     if (p.community_id && !openCommunities.has(String(p.community_id))) return false;
-    if (p.is_anonymous) return true;
-    const author = summaries.get(authorId);
-    return Boolean(author) && (!author!.isPrivate || following.has(authorId));
+    if (!p.is_anonymous && !summaries.has(authorId)) return false;
+    return !needsFollow(p) || following.has(authorId);
   });
 }
 

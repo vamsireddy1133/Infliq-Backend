@@ -546,6 +546,38 @@ export const postController = {
     }
   },
 
+  /** Lets engagement-service apply the same access rules to comments, likes and other actions on a post. */
+  async accessInternal(req: Request, res: Response, next: NextFunction) {
+    try {
+      const { postId, viewerId } = z.object({ postId: z.string().uuid(), viewerId: z.string().uuid().optional() }).parse(req.body);
+      const [post] = (await PostModel.findAccessRows([postId])) as Array<Record<string, unknown>>;
+      if (!post) throw new HttpError(404, 'Post not found', 'NOT_FOUND');
+      // Expired stories stay open here because highlights still show them
+      await assertCanAccessPost(post, viewerId, { allowExpired: true });
+      res.json({ post });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async accessibleIdsInternal(req: Request, res: Response, next: NextFunction) {
+    try {
+      const { postIds, viewerId } = z
+        .object({ postIds: z.array(z.string().uuid()).max(100), viewerId: z.string().uuid().optional() })
+        .parse(req.body);
+      const [rows, blockedIds] = await Promise.all([
+        PostModel.findAccessRows(postIds) as Promise<Array<Record<string, unknown>>>,
+        viewerId ? fetchSocialIds(`/internal/social/blocked-ids/${viewerId}`) : ([] as string[]),
+      ]);
+      const open = rows.filter(
+        (p) => String(p.author_id) === viewerId || (!p.is_archived && !blockedIds.includes(String(p.author_id)))
+      );
+      res.json({ ids: (await onlyViewable(open, viewerId)).map((p) => String(p.id)) });
+    } catch (err) {
+      next(err);
+    }
+  },
+
   async batchInternal(req: Request, res: Response, next: NextFunction) {
     try {
       const { postIds } = z.object({ postIds: z.array(z.string().uuid()).max(100) }).parse(req.body);

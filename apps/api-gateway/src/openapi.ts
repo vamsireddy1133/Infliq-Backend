@@ -1734,10 +1734,10 @@ export const openApiSpec = {
 
     // Engagement Service (Service #6 — Mobile + Web Figma aligned)
     '/api/engagement/posts/{postId}/like': {
-      post: { tags: ['Engagement'], summary: 'Like a post', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
+      post: { tags: ['Engagement'], summary: 'Like a post', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' }, '403': { description: 'PRIVATE_ACCOUNT, FORBIDDEN or BLOCKED: the viewer may not see this post' }, '404': { description: 'Post not found' } } },
       delete: { tags: ['Engagement'], summary: 'Unlike a post', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
     },
-    '/api/engagement/posts/{postId}/likes': { get: { tags: ['Engagement'], summary: 'List users who liked a post (MGET hydrated)', responses: { '200': { description: 'OK' } } } },
+    '/api/engagement/posts/{postId}/likes': { get: { tags: ['Engagement'], summary: 'List users who liked a post. Send the access token when signed in; private-account posts answer only the author and accepted followers', responses: { '200': { description: 'OK' }, '403': { description: 'PRIVATE_ACCOUNT, FORBIDDEN or BLOCKED: the viewer may not see this post' }, '404': { description: 'Post not found' } } } },
     '/api/engagement/posts/{postId}/react': {
       post: {
         tags: ['Engagement'],
@@ -1758,8 +1758,8 @@ export const openApiSpec = {
     '/api/engagement/saved': { get: { tags: ['Engagement'], summary: 'List saved posts (Tools -> Saved & archived)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
     '/api/engagement/posts/{postId}/share': { post: { tags: ['Engagement'], summary: 'Record share/send (in_app|copy_link|whatsapp|external)', security: [{ bearerAuth: [] }], responses: { '201': { description: 'Created' } } } },
     '/api/engagement/posts/{postId}/comments': {
-      post: { tags: ['Engagement'], summary: 'Add comment or reply (parentId)', security: [{ bearerAuth: [] }], responses: { '201': { description: 'Created' } } },
-      get: { tags: ['Engagement'], summary: 'List comments (?sort=top|newest&parentId=...)', responses: { '200': { description: 'OK' } } },
+      post: { tags: ['Engagement'], summary: 'Add comment or reply (parentId)', security: [{ bearerAuth: [] }], responses: { '201': { description: 'Created' }, '403': { description: 'PRIVATE_ACCOUNT, FORBIDDEN or BLOCKED: the viewer may not see this post' }, '404': { description: 'Post not found' } } },
+      get: { tags: ['Engagement'], summary: 'List comments (?sort=top|newest&parentId=...). Send the access token when signed in; private-account posts answer only the author and accepted followers', responses: { '200': { description: 'OK' }, '403': { description: 'PRIVATE_ACCOUNT, FORBIDDEN or BLOCKED: the viewer may not see this post' }, '404': { description: 'Post not found' } } },
     },
     '/api/engagement/comments/{commentId}': {
       delete: { tags: ['Engagement'], summary: 'Delete a comment or reply', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Deleted' } } },
@@ -1768,7 +1768,7 @@ export const openApiSpec = {
       post: { tags: ['Engagement'], summary: 'Like a comment', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
       delete: { tags: ['Engagement'], summary: 'Unlike a comment', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
     },
-    '/api/engagement/posts/metrics': { post: { tags: ['Engagement'], summary: 'Batch likes/comments/shares counts & viewer flags for feed cards', responses: { '200': { description: 'OK' } } } },
+    '/api/engagement/posts/metrics': { post: { tags: ['Engagement'], summary: 'Batch likes/comments/shares counts & viewer flags for feed cards. Posts the viewer may not see are left out of metrics', responses: { '200': { description: 'OK' } } } },
     '/api/engagement/activity': { get: { tags: ['Engagement'], summary: 'User activity history (Tools -> Your activity)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
     '/api/engagement/reports': {
       post: {

@@ -12,6 +12,11 @@ const OPEN = '00000000-0000-4000-8000-00000000000d';
 const post = (id: string, author_id: string) => ({ id, author_id, type: 'post', visibility: 'public', media_ids: [], tagged_user_ids: [] });
 const PRIVATE_POST = post('00000000-0000-4000-8000-000000000001', ME);
 const OPEN_POST = post('00000000-0000-4000-8000-000000000002', OPEN);
+const ONLY_ME = { ...post('00000000-0000-4000-8000-000000000003', OPEN), visibility: 'private' };
+const ARCHIVED = { ...post('00000000-0000-4000-8000-000000000004', OPEN), is_archived: true };
+const EXPIRED = { ...post('00000000-0000-4000-8000-000000000005', OPEN), type: 'story', expires_at: '2020-01-01T00:00:00Z' };
+const FOLLOWERS_ONLY = { ...post('00000000-0000-4000-8000-000000000006', OPEN), visibility: 'followers' };
+const ALL = [PRIVATE_POST, OPEN_POST, ONLY_ME, ARCHIVED, EXPIRED, FOLLOWERS_ONLY];
 
 let social: http.Server;
 let followServiceUp = true;
@@ -37,6 +42,7 @@ before(async () => {
   Object.assign(redis, { mget: async (...keys: string[]) => keys.map((k) => (summaries[k] ? JSON.stringify(summaries[k]) : null)) });
   Object.assign(PostModel, {
     listFiltered: async () => [PRIVATE_POST, OPEN_POST],
+    findAccessRows: async (ids: string[]) => ALL.filter((p) => ids.includes(p.id)),
     findPublishedById: async (id: string) => [PRIVATE_POST, OPEN_POST].find((p) => p.id === id),
   });
   posts = (await import('../controllers/postController')).postController;
@@ -56,10 +62,10 @@ after(() => {
 });
 
 type Handler = (req: never, res: never, next: never) => Promise<unknown>;
-async function call(handler: Handler, viewer?: string, params: Record<string, string> = {}, query: Record<string, string> = {}) {
+async function call(handler: Handler, viewer?: string, params: Record<string, string> = {}, query: Record<string, string> = {}, reqBody: unknown = {}) {
   let body: Record<string, any> = {};
   let error: { status?: number; statusCode?: number; code?: string } | undefined;
-  const req = { params, query, user: viewer ? { sub: viewer } : undefined };
+  const req = { params, query, body: reqBody, user: viewer ? { sub: viewer } : undefined };
   await handler(req as never, { json: (b: Record<string, any>) => (body = b) } as never, ((e: typeof error) => (error = e)) as never);
   return { body, error };
 }
@@ -108,4 +114,31 @@ it('hides private posts when follows cannot be checked', async () => {
   const { body } = await call(posts.list, FOLLOWER);
   followServiceUp = true;
   assert.deepEqual(body.posts.map((p: { id: string }) => p.id), [OPEN_POST.id]);
+});
+
+it('access check for comments and likes follows the same rules', async () => {
+  const check = async (id: string, viewerId?: string) => {
+    const { body, error } = await call(posts.accessInternal, undefined, {}, {}, { postId: id, viewerId });
+    return error?.code ?? body.post.id;
+  };
+  assert.equal(await check(PRIVATE_POST.id), 'PRIVATE_ACCOUNT');
+  assert.equal(await check(PRIVATE_POST.id, STRANGER), 'PRIVATE_ACCOUNT');
+  assert.equal(await check(PRIVATE_POST.id, FOLLOWER), PRIVATE_POST.id);
+  assert.equal(await check(PRIVATE_POST.id, ME), PRIVATE_POST.id);
+  assert.equal(await check(OPEN_POST.id), OPEN_POST.id);
+  assert.equal(await check(ONLY_ME.id, STRANGER), 'FORBIDDEN');
+  assert.equal(await check(FOLLOWERS_ONLY.id, STRANGER), 'FORBIDDEN');
+  assert.equal(await check(ARCHIVED.id, STRANGER), 'NOT_FOUND');
+  assert.equal(await check(ARCHIVED.id, OPEN), ARCHIVED.id);
+  assert.equal(await check(EXPIRED.id, STRANGER), EXPIRED.id); // highlights show expired stories
+  assert.equal(await check('00000000-0000-4000-8000-0000000000ff'), 'NOT_FOUND');
+});
+
+it('counts are limited to posts the viewer may see', async () => {
+  const ids = async (viewerId?: string) =>
+    (await call(posts.accessibleIdsInternal, undefined, {}, {}, { postIds: ALL.map((p) => p.id), viewerId })).body.ids;
+  assert.deepEqual(await ids(), [OPEN_POST.id, EXPIRED.id]);
+  assert.deepEqual(await ids(STRANGER), [OPEN_POST.id, EXPIRED.id]);
+  assert.deepEqual(await ids(FOLLOWER), [PRIVATE_POST.id, OPEN_POST.id, EXPIRED.id]);
+  assert.deepEqual(await ids(OPEN), [OPEN_POST.id, ONLY_ME.id, ARCHIVED.id, EXPIRED.id, FOLLOWERS_ONLY.id]);
 });

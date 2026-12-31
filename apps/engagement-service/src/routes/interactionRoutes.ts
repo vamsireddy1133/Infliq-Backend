@@ -8,7 +8,7 @@ const router = Router();
 // Likes & Reactions
 router.post('/posts/:postId/like', authenticate, mainController.interaction.likePost);
 router.delete('/posts/:postId/like', authenticate, mainController.interaction.unlikePost);
-router.get('/posts/:postId/likes', mainController.interaction.listLikers);
+router.get('/posts/:postId/likes', optionalAuth(), mainController.interaction.listLikers);
 router.post('/posts/:postId/react', authenticate, mainController.interaction.reactPost);
 router.delete('/posts/:postId/react', authenticate, mainController.interaction.unreactPost);
 
