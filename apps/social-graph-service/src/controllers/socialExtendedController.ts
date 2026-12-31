@@ -2,7 +2,7 @@ import type { Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import { assertUuid, getUserSummaries, HttpError } from '@infliq/shared';
 import { db, redis } from '../config';
-import { CommunityModel } from '../models/community';
+import { CommunityModel, hydrateCommunityCards } from '../models/community';
 import { FollowModel } from '../models/follow';
 import { ModerationModel } from '../models/moderation';
 
@@ -11,8 +11,8 @@ const AUTH_SERVICE_URL = (process.env.AUTH_SERVICE_URL || 'http://auth-user-serv
 async function assertCommunityModerator(communityId: string, userId: string) {
   const community = await CommunityModel.findById(communityId);
   if (!community) throw new HttpError(404, 'Community not found', 'NOT_FOUND');
-  if (String(community.owner_id) === userId) return community;
-  const member = await db('community_members').where({ community_id: communityId, user_id: userId }).first();
+  if (String(community.creator_id) === userId) return community;
+  const member = await CommunityModel.findMember(communityId, userId);
   if (!member || (member.role !== 'owner' && member.role !== 'admin' && member.role !== 'moderator')) {
     throw new HttpError(403, 'Moderator or owner access required', 'FORBIDDEN');
   }
@@ -174,7 +174,8 @@ export const socialExtendedController = {
         .select('c.*', 'cb.created_at as bookmarked_at')
         .orderBy('cb.created_at', 'desc')
         .limit(100);
-      res.json({ success: true, communities: rows });
+      const communities = await hydrateCommunityCards(rows as Array<Record<string, unknown>>, req.user!.sub);
+      res.json({ success: true, communities });
     } catch (err) {
       next(err);
     }
@@ -186,12 +187,37 @@ export const socialExtendedController = {
       const communityId = assertUuid(req.params.id, 'communityId');
       const community = await CommunityModel.findById(communityId);
       if (!community) throw new HttpError(404, 'Community not found', 'NOT_FOUND');
-      const [request] = await db('community_join_requests')
-        .insert({ community_id: communityId, user_id: req.user!.sub, status: 'pending' })
-        .onConflict(['community_id', 'user_id'])
-        .merge({ status: 'pending', updated_at: db.fn.now() })
-        .returning('*');
+
+      const existingMember = await CommunityModel.findMember(communityId, req.user!.sub);
+      if (existingMember) {
+        throw new HttpError(409, 'You are already a member of this community', 'ALREADY_MEMBER');
+      }
+      if (!community.is_private) {
+        throw new HttpError(
+          400,
+          'This community is public; use POST /api/social/communities/:id/join instead',
+          'PUBLIC_COMMUNITY'
+        );
+      }
+
+      const request = await CommunityModel.upsertJoinRequest(communityId, req.user!.sub);
       res.status(201).json({ success: true, request });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async cancelMyCommunityRequest(req: Request, res: Response, next: NextFunction) {
+    try {
+      const communityId = assertUuid(req.params.id, 'communityId');
+      const community = await CommunityModel.findById(communityId);
+      if (!community) throw new HttpError(404, 'Community not found', 'NOT_FOUND');
+
+      const deleted = await CommunityModel.cancelPendingJoinRequest(communityId, req.user!.sub);
+      if (!deleted) {
+        throw new HttpError(404, 'No pending join request found', 'NOT_FOUND');
+      }
+      res.json({ success: true, cancelled: true, communityId });
     } catch (err) {
       next(err);
     }
@@ -221,14 +247,32 @@ export const socialExtendedController = {
       const reqId = assertUuid(req.params.reqId, 'requestId');
       await assertCommunityModerator(communityId, req.user!.sub);
 
-      const joinReq = await db('community_join_requests').where({ id: reqId, community_id: communityId }).first();
+      const joinReq = await CommunityModel.findJoinRequest(reqId, communityId);
       if (!joinReq || joinReq.status !== 'pending') {
         throw new HttpError(404, 'Pending join request not found', 'NOT_FOUND');
       }
 
-      await db('community_join_requests').where({ id: reqId }).update({ status: 'approved', updated_at: db.fn.now() });
-      await CommunityModel.join(communityId, String(joinReq.user_id));
-      res.json({ success: true, approved: true, userId: joinReq.user_id });
+      await CommunityModel.updateJoinRequestStatus(reqId, 'approved');
+      const membersCount = await CommunityModel.join(communityId, String(joinReq.user_id));
+      res.json({ success: true, approved: true, userId: joinReq.user_id, membersCount });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async rejectCommunityRequest(req: Request, res: Response, next: NextFunction) {
+    try {
+      const communityId = assertUuid(req.params.id, 'communityId');
+      const reqId = assertUuid(req.params.reqId, 'requestId');
+      await assertCommunityModerator(communityId, req.user!.sub);
+
+      const joinReq = await CommunityModel.findJoinRequest(reqId, communityId);
+      if (!joinReq || joinReq.status !== 'pending') {
+        throw new HttpError(404, 'Pending join request not found', 'NOT_FOUND');
+      }
+
+      await CommunityModel.updateJoinRequestStatus(reqId, 'rejected');
+      res.json({ success: true, rejected: true, requestId: reqId, userId: joinReq.user_id });
     } catch (err) {
       next(err);
     }
@@ -240,8 +284,11 @@ export const socialExtendedController = {
       const targetUserId = assertUuid(req.params.userId, 'userId');
       const community = await CommunityModel.findById(communityId);
       if (!community) throw new HttpError(404, 'Community not found', 'NOT_FOUND');
-      if (String(community.owner_id) !== req.user!.sub) {
+      if (String(community.creator_id) !== req.user!.sub) {
         throw new HttpError(403, 'Only community owner can change member roles', 'FORBIDDEN');
+      }
+      if (String(community.creator_id) === targetUserId) {
+        throw new HttpError(400, 'Cannot change community owner role', 'BAD_REQUEST');
       }
       const { role } = z.object({ role: z.enum(['member', 'moderator', 'admin']) }).parse(req.body);
       const updated = await db('community_members')
@@ -259,11 +306,11 @@ export const socialExtendedController = {
       const communityId = assertUuid(req.params.id, 'communityId');
       const targetUserId = assertUuid(req.params.userId, 'userId');
       const community = await assertCommunityModerator(communityId, req.user!.sub);
-      if (String(community.owner_id) === targetUserId) {
+      if (String(community.creator_id) === targetUserId) {
         throw new HttpError(400, 'Cannot remove community owner', 'BAD_REQUEST');
       }
-      await CommunityModel.leave(communityId, targetUserId);
-      res.json({ success: true, removed: true, userId: targetUserId });
+      const membersCount = await CommunityModel.leave(communityId, targetUserId);
+      res.json({ success: true, removed: true, userId: targetUserId, membersCount });
     } catch (err) {
       next(err);
     }

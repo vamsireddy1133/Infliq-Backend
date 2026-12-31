@@ -547,34 +547,474 @@ export const openApiSpec = {
       },
     },
     '/api/social/communities': {
-      post: { tags: ['Social Graph & Communities'], summary: 'Create community/group', security: [{ bearerAuth: [] }], responses: { '201': { description: 'Created' } } },
-      get: { tags: ['Social Graph & Communities'], summary: 'List/discover communities', responses: { '200': { description: 'OK' } } },
+      post: {
+        tags: ['Social Graph & Communities'],
+        summary: 'Create community/group',
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['name'],
+                properties: {
+                  name: { type: 'string', minLength: 2, maxLength: 120, example: 'Hyderabad Creators' },
+                  description: { type: 'string', maxLength: 1000, example: 'Local photographers, filmmakers and designers in Hyderabad.' },
+                  category: { type: 'string', minLength: 2, maxLength: 60, default: 'General', example: 'Photography' },
+                  coverUrl: { type: 'string', format: 'uri', nullable: true, example: 'https://d3i9ihlcl2p2ds.cloudfront.net/uploads/cover.jpg' },
+                  iconUrl: { type: 'string', format: 'uri', nullable: true, example: 'https://d3i9ihlcl2p2ds.cloudfront.net/uploads/icon.png' },
+                  iconColor: { type: 'string', pattern: '^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$', nullable: true, example: '#7C3AED' },
+                  countryCode: { type: 'string', minLength: 2, maxLength: 2, nullable: true, example: 'IN' },
+                  location: { type: 'string', maxLength: 120, nullable: true, example: 'Hyderabad, India' },
+                  isPrivate: { type: 'boolean', default: false },
+                  isNsfw: { type: 'boolean', default: false },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          '201': {
+            description: 'Community created',
+            content: {
+              'application/json': {
+                example: {
+                  success: true,
+                  community: {
+                    id: '7d1f6f52-2c25-44c0-9d8c-22c46d4c77f1',
+                    creator_id: 'e1acfd6a-374e-4915-9aa7-bc0d17e148ca',
+                    name: 'Hyderabad Creators',
+                    slug: 'hyderabad-creators-a1b2c3',
+                    description: 'Local photographers, filmmakers and designers in Hyderabad.',
+                    category: 'Photography',
+                    cover_url: 'https://d3i9ihlcl2p2ds.cloudfront.net/uploads/cover.jpg',
+                    icon_url: 'https://d3i9ihlcl2p2ds.cloudfront.net/uploads/icon.png',
+                    icon_color: '#7C3AED',
+                    country_code: 'IN',
+                    location: 'Hyderabad, India',
+                    is_nsfw: false,
+                    is_private: false,
+                    members_count: 1,
+                    iconUrl: 'https://d3i9ihlcl2p2ds.cloudfront.net/uploads/icon.png',
+                    iconColor: '#7C3AED',
+                    coverUrl: 'https://d3i9ihlcl2p2ds.cloudfront.net/uploads/cover.jpg',
+                    countryCode: 'IN',
+                    membersCount: 1,
+                    memberPreview: [{ id: 'e1acfd6a-374e-4915-9aa7-bc0d17e148ca', username: 'vamsireddy', name: 'Vamsi Reddy', avatar: null }],
+                    moreMembersCount: 0,
+                    isMember: true,
+                    isBookmarked: false,
+                    role: 'owner',
+                    joinStatus: 'joined',
+                  },
+                },
+              },
+            },
+          },
+          '400': { description: 'Validation error (e.g. blank name, invalid hex iconColor or countryCode)' },
+        },
+      },
+      get: {
+        tags: ['Social Graph & Communities'],
+        summary: 'List/discover communities with filters, sorting, paging, and card preview data (optionalAuth)',
+        parameters: [
+          { name: 'q', in: 'query', schema: { type: 'string' }, description: 'Search name or description (% and _ are escaped)' },
+          { name: 'category', in: 'query', schema: { type: 'string' }, description: 'Filter by category (case-insensitive)' },
+          { name: 'country', in: 'query', schema: { type: 'string', minLength: 2, maxLength: 2 }, description: 'Filter by 2-letter ISO country code (e.g. IN, US, GB)' },
+          { name: 'location', in: 'query', schema: { type: 'string' }, description: 'Filter by location text (case-insensitive substring)' },
+          { name: 'sort', in: 'query', schema: { type: 'string', enum: ['popular', 'newest', 'name'], default: 'popular' }, description: 'Sort order' },
+          { name: 'createdFrom', in: 'query', schema: { type: 'string', format: 'date-time' }, description: 'Filter communities created on or after this ISO date' },
+          { name: 'createdTo', in: 'query', schema: { type: 'string', format: 'date-time' }, description: 'Filter communities created on or before this ISO date' },
+          { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 100, default: 25 } },
+          { name: 'offset', in: 'query', schema: { type: 'integer', minimum: 0, default: 0 } },
+        ],
+        responses: {
+          '200': {
+            description: 'Paginated communities with hydrated card previews and viewer state',
+            content: {
+              'application/json': {
+                example: {
+                  success: true,
+                  communities: [
+                    {
+                      id: '7d1f6f52-2c25-44c0-9d8c-22c46d4c77f1',
+                      creator_id: 'e1acfd6a-374e-4915-9aa7-bc0d17e148ca',
+                      name: 'Hyderabad Creators',
+                      slug: 'hyderabad-creators-a1b2c3',
+                      description: 'Local photographers, filmmakers and designers in Hyderabad.',
+                      category: 'Photography',
+                      iconUrl: 'https://d3i9ihlcl2p2ds.cloudfront.net/uploads/icon.png',
+                      iconColor: '#7C3AED',
+                      coverUrl: 'https://d3i9ihlcl2p2ds.cloudfront.net/uploads/cover.jpg',
+                      countryCode: 'IN',
+                      location: 'Hyderabad, India',
+                      membersCount: 21,
+                      memberPreview: [
+                        { id: 'u1', username: 'vamsireddy', name: 'Vamsi Reddy', avatar: null },
+                        { id: 'u2', username: 'satish', name: 'Satish', avatar: null },
+                        { id: 'u3', username: 'naresh', name: 'Naresh', avatar: null },
+                      ],
+                      moreMembersCount: 18,
+                      isMember: false,
+                      isBookmarked: false,
+                      role: null,
+                      joinStatus: 'none',
+                    },
+                  ],
+                  total: 1,
+                  hasMore: false,
+                  limit: 25,
+                  offset: 0,
+                },
+              },
+            },
+          },
+        },
+      },
     },
-    '/api/social/communities/mine': { get: { tags: ['Social Graph & Communities'], summary: 'List joined communities', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
-    '/api/social/communities/bookmarked': { get: { tags: ['Social Graph & Communities'], 'x-new': true, summary: 'List bookmarked / favorite communities', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
+    '/api/social/communities/filters': {
+      get: {
+        tags: ['Social Graph & Communities'],
+        'x-new': true,
+        summary: 'List countries and categories currently in use with community counts',
+        responses: {
+          '200': {
+            description: 'Available community filter facets',
+            content: {
+              'application/json': {
+                example: {
+                  success: true,
+                  countries: [
+                    { code: 'IN', count: 12 },
+                    { code: 'US', count: 5 },
+                  ],
+                  categories: [
+                    { name: 'Photography', count: 8 },
+                    { name: 'General', count: 9 },
+                  ],
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    '/api/social/communities/mine': {
+      get: {
+        tags: ['Social Graph & Communities'],
+        summary: 'List joined communities with hydrated card data',
+        security: [{ bearerAuth: [] }],
+        responses: {
+          '200': {
+            description: 'Joined communities',
+            content: {
+              'application/json': {
+                example: {
+                  success: true,
+                  communities: [
+                    {
+                      id: '7d1f6f52-2c25-44c0-9d8c-22c46d4c77f1',
+                      name: 'Hyderabad Creators',
+                      iconUrl: null,
+                      iconColor: '#7C3AED',
+                      coverUrl: null,
+                      countryCode: 'IN',
+                      location: 'Hyderabad, India',
+                      membersCount: 21,
+                      memberPreview: [{ id: 'u1', username: 'vamsireddy', name: 'Vamsi Reddy', avatar: null }],
+                      moreMembersCount: 20,
+                      isMember: true,
+                      isBookmarked: false,
+                      role: 'owner',
+                      joinStatus: 'joined',
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    '/api/social/communities/bookmarked': {
+      get: {
+        tags: ['Social Graph & Communities'],
+        summary: 'List bookmarked / favorite communities with hydrated card data',
+        security: [{ bearerAuth: [] }],
+        responses: {
+          '200': {
+            description: 'Bookmarked communities',
+            content: {
+              'application/json': {
+                example: {
+                  success: true,
+                  communities: [
+                    {
+                      id: '7d1f6f52-2c25-44c0-9d8c-22c46d4c77f1',
+                      name: 'Hyderabad Creators',
+                      iconUrl: null,
+                      iconColor: '#7C3AED',
+                      coverUrl: null,
+                      countryCode: 'IN',
+                      location: 'Hyderabad, India',
+                      membersCount: 21,
+                      memberPreview: [{ id: 'u1', username: 'vamsireddy', name: 'Vamsi Reddy', avatar: null }],
+                      moreMembersCount: 20,
+                      isMember: false,
+                      isBookmarked: true,
+                      role: null,
+                      joinStatus: 'none',
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    '/api/social/communities/{id}': {
+      get: {
+        tags: ['Social Graph & Communities'],
+        summary: 'Get community details with hydrated card data (optionalAuth)',
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+        responses: {
+          '200': {
+            description: 'Community detail',
+            content: {
+              'application/json': {
+                example: {
+                  success: true,
+                  community: {
+                    id: '7d1f6f52-2c25-44c0-9d8c-22c46d4c77f1',
+                    creator_id: 'e1acfd6a-374e-4915-9aa7-bc0d17e148ca',
+                    name: 'Hyderabad Creators',
+                    iconUrl: null,
+                    iconColor: '#7C3AED',
+                    coverUrl: null,
+                    countryCode: 'IN',
+                    location: 'Hyderabad, India',
+                    membersCount: 21,
+                    memberPreview: [{ id: 'u1', username: 'vamsireddy', name: 'Vamsi Reddy', avatar: null }],
+                    moreMembersCount: 20,
+                    isMember: true,
+                    isBookmarked: false,
+                    role: 'owner',
+                    joinStatus: 'joined',
+                  },
+                },
+              },
+            },
+          },
+          '404': { description: 'Community not found' },
+        },
+      },
+      patch: {
+        tags: ['Social Graph & Communities'],
+        summary: 'Update community details (owner only)',
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                properties: {
+                  name: { type: 'string', minLength: 2, maxLength: 120 },
+                  description: { type: 'string', maxLength: 1000 },
+                  category: { type: 'string', minLength: 2, maxLength: 60 },
+                  coverUrl: { type: 'string', format: 'uri', nullable: true },
+                  iconUrl: { type: 'string', format: 'uri', nullable: true },
+                  iconColor: { type: 'string', pattern: '^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$', nullable: true },
+                  countryCode: { type: 'string', minLength: 2, maxLength: 2, nullable: true },
+                  location: { type: 'string', maxLength: 120, nullable: true },
+                  isPrivate: { type: 'boolean' },
+                  isNsfw: { type: 'boolean' },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          '200': { description: 'Updated community (hydrated)' },
+          '403': { description: 'Only community owner can edit this community' },
+          '404': { description: 'Community not found' },
+        },
+      },
+      delete: {
+        tags: ['Social Graph & Communities'],
+        summary: 'Delete a community (owner only)',
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+        responses: {
+          '200': { description: 'Deleted', content: { 'application/json': { example: { success: true, deleted: true } } } },
+          '403': { description: 'Only community owner can delete this community' },
+          '404': { description: 'Community not found' },
+        },
+      },
+    },
     '/api/social/communities/{id}/bookmark': {
-      post: { tags: ['Social Graph & Communities'], 'x-new': true, summary: 'Bookmark a community', security: [{ bearerAuth: [] }], responses: { '201': { description: 'Bookmarked' } } },
-      delete: { tags: ['Social Graph & Communities'], 'x-new': true, summary: 'Remove community bookmark', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Removed' } } },
+      post: {
+        tags: ['Social Graph & Communities'],
+        summary: 'Bookmark / heart a community',
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+        responses: {
+          '201': { description: 'Bookmarked', content: { 'application/json': { example: { success: true, bookmarked: true, communityId: '7d1f6f52-2c25-44c0-9d8c-22c46d4c77f1' } } } },
+          '404': { description: 'Community not found' },
+        },
+      },
+      delete: {
+        tags: ['Social Graph & Communities'],
+        summary: 'Remove community bookmark',
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+        responses: {
+          '200': { description: 'Removed', content: { 'application/json': { example: { success: true, bookmarked: false, communityId: '7d1f6f52-2c25-44c0-9d8c-22c46d4c77f1' } } } },
+        },
+      },
     },
     '/api/social/communities/{id}/requests': {
-      post: { tags: ['Social Graph & Communities'], 'x-new': true, summary: 'Request to join a private community', security: [{ bearerAuth: [] }], responses: { '201': { description: 'Requested' } } },
-      get: { tags: ['Social Graph & Communities'], 'x-new': true, summary: 'List pending join requests (owner/moderator)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
+      post: {
+        tags: ['Social Graph & Communities'],
+        summary: 'Request to join a private community (409 if already member, 400 if public)',
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+        responses: {
+          '201': {
+            description: 'Join request created',
+            content: {
+              'application/json': {
+                example: {
+                  success: true,
+                  request: {
+                    id: '9e8c3f11-8b4d-4d91-9b30-112233445566',
+                    community_id: '7d1f6f52-2c25-44c0-9d8c-22c46d4c77f1',
+                    user_id: 'e1acfd6a-374e-4915-9aa7-bc0d17e148ca',
+                    status: 'pending',
+                  },
+                },
+              },
+            },
+          },
+          '400': { description: 'Public community — use POST /join instead' },
+          '409': { description: 'Already a member' },
+        },
+      },
+      get: {
+        tags: ['Social Graph & Communities'],
+        summary: 'List pending join requests (owner/admin/moderator)',
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+        responses: {
+          '200': {
+            description: 'Pending join requests',
+            content: {
+              'application/json': {
+                example: {
+                  success: true,
+                  requests: [
+                    {
+                      id: '9e8c3f11-8b4d-4d91-9b30-112233445566',
+                      community_id: '7d1f6f52-2c25-44c0-9d8c-22c46d4c77f1',
+                      user_id: 'u2',
+                      status: 'pending',
+                      user: { id: 'u2', username: 'satish', name: 'Satish', avatar: null },
+                    },
+                  ],
+                },
+              },
+            },
+          },
+          '403': { description: 'Moderator or owner access required' },
+        },
+      },
     },
-    '/api/social/communities/{id}/requests/{reqId}/approve': { post: { tags: ['Social Graph & Communities'], 'x-new': true, summary: 'Approve a private community join request', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Approved' } } } },
+    '/api/social/communities/{id}/requests/me': {
+      delete: {
+        tags: ['Social Graph & Communities'],
+        'x-new': true,
+        summary: 'Cancel my own pending join request for a private community',
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+        responses: {
+          '200': { description: 'Cancelled', content: { 'application/json': { example: { success: true, cancelled: true, communityId: '7d1f6f52-2c25-44c0-9d8c-22c46d4c77f1' } } } },
+          '404': { description: 'Community or pending join request not found' },
+        },
+      },
+    },
+    '/api/social/communities/{id}/requests/{reqId}/approve': {
+      post: {
+        tags: ['Social Graph & Communities'],
+        summary: 'Approve a private community join request (owner/admin/moderator)',
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } },
+          { name: 'reqId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } },
+        ],
+        responses: {
+          '200': { description: 'Approved', content: { 'application/json': { example: { success: true, approved: true, userId: 'u2', membersCount: 22 } } } },
+          '403': { description: 'Moderator or owner access required' },
+          '404': { description: 'Pending join request not found' },
+        },
+      },
+    },
+    '/api/social/communities/{id}/requests/{reqId}/reject': {
+      post: {
+        tags: ['Social Graph & Communities'],
+        'x-new': true,
+        summary: 'Reject a private community join request (owner/admin/moderator)',
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } },
+          { name: 'reqId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } },
+        ],
+        responses: {
+          '200': { description: 'Rejected', content: { 'application/json': { example: { success: true, rejected: true, requestId: '9e8c3f11-8b4d-4d91-9b30-112233445566', userId: 'u2' } } } },
+          '403': { description: 'Moderator or owner access required' },
+          '404': { description: 'Pending join request not found' },
+        },
+      },
+    },
     '/api/social/communities/{id}/members/{userId}/role': {
       patch: {
         tags: ['Social Graph & Communities'],
-        'x-new': true,
         summary: 'Update community member role (owner only)',
         security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } },
+          { name: 'userId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } },
+        ],
         requestBody: {
           required: true,
           content: { 'application/json': { schema: { type: 'object', required: ['role'], properties: { role: { type: 'string', enum: ['member', 'moderator', 'admin'], example: 'moderator' } } } } },
         },
-        responses: { '200': { description: 'Updated' } },
+        responses: {
+          '200': { description: 'Updated', content: { 'application/json': { example: { success: true, userId: 'u2', role: 'moderator' } } } },
+          '400': { description: 'Cannot change community owner role' },
+          '403': { description: 'Only community owner can change member roles' },
+          '404': { description: 'Community or member not found' },
+        },
       },
     },
-    '/api/social/communities/{id}/members/{userId}': { delete: { tags: ['Social Graph & Communities'], 'x-new': true, summary: 'Remove/kick a community member (owner/moderator)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Removed' } } } },
+    '/api/social/communities/{id}/members/{userId}': {
+      delete: {
+        tags: ['Social Graph & Communities'],
+        summary: 'Remove/kick a community member (owner/admin/moderator; cannot remove owner)',
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } },
+          { name: 'userId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } },
+        ],
+        responses: {
+          '200': { description: 'Removed', content: { 'application/json': { example: { success: true, removed: true, userId: 'u2', membersCount: 20 } } } },
+          '400': { description: 'Cannot remove community owner' },
+          '403': { description: 'Moderator or owner access required' },
+        },
+      },
+    },
     '/api/social/close-friends': { get: { tags: ['Social Graph & Communities'], 'x-new': true, summary: 'List Close Friends', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
     '/api/social/close-friends/{targetUserId}': {
       post: { tags: ['Social Graph & Communities'], 'x-new': true, summary: 'Add user to Close Friends', security: [{ bearerAuth: [] }], responses: { '201': { description: 'Added' } } },
@@ -586,9 +1026,60 @@ export const openApiSpec = {
       delete: { tags: ['Social Graph & Communities'], 'x-new': true, summary: 'Unrestrict a user account', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Unrestricted' } } },
     },
     '/api/social/suggestions': { get: { tags: ['Social Graph & Communities'], 'x-new': true, summary: 'Get suggested / popular creators to follow', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
-    '/api/social/communities/{id}/join': { post: { tags: ['Social Graph & Communities'], summary: 'Join community', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
-    '/api/social/communities/{id}/leave': { delete: { tags: ['Social Graph & Communities'], summary: 'Leave community', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
-    '/api/social/communities/{id}/members': { get: { tags: ['Social Graph & Communities'], summary: 'List community members (Redis MGET hydrated)', responses: { '200': { description: 'OK' } } } },
+    '/api/social/communities/{id}/join': {
+      post: {
+        tags: ['Social Graph & Communities'],
+        summary: 'Join a public community (idempotent; auto-approves any pending request)',
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+        responses: {
+          '200': { description: 'Joined', content: { 'application/json': { example: { success: true, joined: true, communityId: '7d1f6f52-2c25-44c0-9d8c-22c46d4c77f1', membersCount: 22 } } } },
+          '403': { description: 'Private community — request approval instead' },
+          '404': { description: 'Community not found' },
+        },
+      },
+    },
+    '/api/social/communities/{id}/leave': {
+      delete: {
+        tags: ['Social Graph & Communities'],
+        summary: 'Leave a community (owner cannot leave)',
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+        responses: {
+          '200': { description: 'Left', content: { 'application/json': { example: { success: true, joined: false, communityId: '7d1f6f52-2c25-44c0-9d8c-22c46d4c77f1', membersCount: 21 } } } },
+          '400': { description: 'Community owner cannot leave' },
+          '404': { description: 'Community not found' },
+        },
+      },
+    },
+    '/api/social/communities/{id}/members': {
+      get: {
+        tags: ['Social Graph & Communities'],
+        summary: 'List community members (Redis MGET hydrated; hidden for non-members of private communities)',
+        parameters: [
+          { name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } },
+          { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 100, default: 50 } },
+          { name: 'offset', in: 'query', schema: { type: 'integer', minimum: 0, default: 0 } },
+        ],
+        responses: {
+          '200': {
+            description: 'Community members',
+            content: {
+              'application/json': {
+                example: {
+                  success: true,
+                  members: [
+                    { role: 'owner', joinedAt: '2026-12-30T10:00:00.000Z', user: { id: 'u1', username: 'vamsireddy', name: 'Vamsi Reddy', avatar: null } },
+                  ],
+                },
+              },
+            },
+          },
+          '403': { description: 'Private community members are hidden to non-members' },
+          '404': { description: 'Community not found' },
+        },
+      },
+    },
     '/api/social/block/{targetUserId}': {
       post: { tags: ['Social Graph & Communities'], summary: 'Block a user', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Blocked' } } },
       delete: { tags: ['Social Graph & Communities'], summary: 'Unblock a user', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Unblocked' } } },
@@ -1278,7 +1769,51 @@ export const openApiSpec = {
     },
     '/api/engagement/posts/metrics': { post: { tags: ['Engagement'], summary: 'Batch likes/comments/shares counts & viewer flags for feed cards', responses: { '200': { description: 'OK' } } } },
     '/api/engagement/activity': { get: { tags: ['Engagement'], summary: 'User activity history (Tools -> Your activity)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
-    '/api/engagement/reports': { post: { tags: ['Engagement'], summary: 'Report abusive post, comment, or user', security: [{ bearerAuth: [] }], responses: { '201': { description: 'Created' } } } },
+    '/api/engagement/reports': {
+      post: {
+        tags: ['Engagement'],
+        summary: 'Report abusive post, story, comment, user, or community (used by community 3-dot menu)',
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['targetType', 'targetId', 'reason'],
+                properties: {
+                  targetType: { type: 'string', enum: ['post', 'story', 'comment', 'user', 'community'], example: 'community' },
+                  targetId: { type: 'string', format: 'uuid', example: '7d1f6f52-2c25-44c0-9d8c-22c46d4c77f1' },
+                  reason: { type: 'string', minLength: 2, maxLength: 80, example: 'spam' },
+                  details: { type: 'string', maxLength: 1000, example: 'Repeated promotional spam links.' },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          '201': {
+            description: 'Report submitted (deduplicated per open report)',
+            content: {
+              'application/json': {
+                example: {
+                  success: true,
+                  report: {
+                    id: '1c2d3e4f-5a6b-7c8d-9e0f-112233445566',
+                    reporter_id: 'e1acfd6a-374e-4915-9aa7-bc0d17e148ca',
+                    target_type: 'community',
+                    target_id: '7d1f6f52-2c25-44c0-9d8c-22c46d4c77f1',
+                    reason: 'spam',
+                    details: 'Repeated promotional spam links.',
+                    status: 'open',
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
     // Admin Service (Service #7 — full INFLIQ Admin Console at infliq-admin.vercel.app)
     '/api/admin/bootstrap': {
       post: {

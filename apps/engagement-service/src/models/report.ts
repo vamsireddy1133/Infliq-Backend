@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { db } from '../config';
 
 export const createReportSchema = z.object({
-  targetType: z.enum(['post', 'story', 'comment', 'user']),
+  targetType: z.enum(['post', 'story', 'comment', 'user', 'community']),
   targetId: z.string().uuid(),
   reason: z.string().min(2).max(80),
   details: z.string().max(1000).optional(),

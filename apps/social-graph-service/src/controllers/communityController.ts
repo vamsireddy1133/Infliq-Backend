@@ -1,17 +1,14 @@
 import crypto from 'crypto';
 import type { Request, Response, NextFunction } from 'express';
-import { z } from 'zod';
 import { assertUuid, getUserSummaries, HttpError } from '@infliq/shared';
 import { db, redis } from '../config';
-import { CommunityModel, createCommunitySchema } from '../models/community';
-
-const updateCommunitySchema = z.object({
-  name: z.string().min(2).max(120).optional(),
-  description: z.string().max(1000).optional(),
-  category: z.string().max(60).optional(),
-  isPrivate: z.boolean().optional(),
-  isNsfw: z.boolean().optional(),
-});
+import {
+  CommunityModel,
+  createCommunitySchema,
+  hydrateCommunityCards,
+  parseListCommunitiesQuery,
+  updateCommunitySchema,
+} from '../models/community';
 
 export const communityController = {
   async create(req: Request, res: Response, next: NextFunction) {
@@ -24,7 +21,8 @@ export const communityController = {
         .slice(0, 100);
       const slug = `${baseSlug || 'community'}-${crypto.randomBytes(3).toString('hex')}`;
       const community = await CommunityModel.create(req.user!.sub, input, slug);
-      res.status(201).json({ success: true, community });
+      const [hydrated] = await hydrateCommunityCards([community], req.user!.sub);
+      res.status(201).json({ success: true, community: hydrated });
     } catch (err) {
       next(err);
     }
@@ -32,12 +30,26 @@ export const communityController = {
 
   async list(req: Request, res: Response, next: NextFunction) {
     try {
-      const limit = Math.min(Number(req.query.limit || 25), 100);
-      const offset = Math.max(Number(req.query.offset || 0), 0);
-      const category = req.query.category ? String(req.query.category) : undefined;
-      const q = req.query.q ? String(req.query.q) : undefined;
-      const communities = await CommunityModel.list({ category, q, limit, offset });
-      res.json({ success: true, communities });
+      const params = parseListCommunitiesQuery(req.query as Record<string, unknown>);
+      const { rows, total } = await CommunityModel.list(params);
+      const communities = await CommunityModel.hydrateCards(rows, req.user?.sub);
+      res.json({
+        success: true,
+        communities,
+        total,
+        hasMore: params.offset + communities.length < total,
+        limit: params.limit,
+        offset: params.offset,
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async filters(_req: Request, res: Response, next: NextFunction) {
+    try {
+      const { countries, categories } = await CommunityModel.getFilters();
+      res.json({ success: true, countries, categories });
     } catch (err) {
       next(err);
     }
@@ -48,13 +60,8 @@ export const communityController = {
       const id = assertUuid(req.params.id, 'communityId');
       const community = await CommunityModel.findById(id);
       if (!community) throw new HttpError(404, 'Community not found', 'NOT_FOUND');
-      const viewerId = req.user?.sub;
-      let isMember = false;
-      if (viewerId) {
-        const m = await db('community_members').where({ community_id: id, user_id: viewerId }).first();
-        isMember = Boolean(m);
-      }
-      res.json({ success: true, community: { ...community, isMember } });
+      const [hydrated] = await hydrateCommunityCards([community], req.user?.sub);
+      res.json({ success: true, community: hydrated });
     } catch (err) {
       next(err);
     }
@@ -65,7 +72,7 @@ export const communityController = {
       const id = assertUuid(req.params.id, 'communityId');
       const community = await CommunityModel.findById(id);
       if (!community) throw new HttpError(404, 'Community not found', 'NOT_FOUND');
-      if (String(community.owner_id) !== req.user!.sub) {
+      if (String(community.creator_id) !== req.user!.sub) {
         throw new HttpError(403, 'Only community owner can edit this community', 'FORBIDDEN');
       }
       const patch = updateCommunitySchema.parse(req.body);
@@ -73,10 +80,19 @@ export const communityController = {
       if (patch.name !== undefined) fields.name = patch.name;
       if (patch.description !== undefined) fields.description = patch.description;
       if (patch.category !== undefined) fields.category = patch.category;
+      if (patch.coverUrl !== undefined) fields.cover_url = patch.coverUrl;
+      if (patch.iconUrl !== undefined) fields.icon_url = patch.iconUrl;
+      if (patch.iconColor !== undefined) fields.icon_color = patch.iconColor;
+      if (patch.countryCode !== undefined) fields.country_code = patch.countryCode;
+      if (patch.location !== undefined) fields.location = patch.location;
       if (patch.isPrivate !== undefined) fields.is_private = patch.isPrivate;
       if (patch.isNsfw !== undefined) fields.is_nsfw = patch.isNsfw;
-      const [updated] = await db('communities').where({ id }).update({ ...fields, updated_at: db.fn.now() }).returning('*');
-      res.json({ success: true, community: updated });
+      const [updated] = await db('communities')
+        .where({ id })
+        .update({ ...fields, updated_at: db.fn.now() })
+        .returning('*');
+      const [hydrated] = await hydrateCommunityCards([updated], req.user!.sub);
+      res.json({ success: true, community: hydrated });
     } catch (err) {
       next(err);
     }
@@ -87,11 +103,15 @@ export const communityController = {
       const id = assertUuid(req.params.id, 'communityId');
       const community = await CommunityModel.findById(id);
       if (!community) throw new HttpError(404, 'Community not found', 'NOT_FOUND');
-      if (String(community.owner_id) !== req.user!.sub) {
+      if (String(community.creator_id) !== req.user!.sub) {
         throw new HttpError(403, 'Only community owner can delete this community', 'FORBIDDEN');
       }
-      await db('community_members').where({ community_id: id }).del();
-      await db('communities').where({ id }).del();
+      await db.transaction(async (trx) => {
+        await trx('community_bookmarks').where({ community_id: id }).del();
+        await trx('community_join_requests').where({ community_id: id }).del();
+        await trx('community_members').where({ community_id: id }).del();
+        await trx('communities').where({ id }).del();
+      });
       res.json({ success: true, deleted: true });
     } catch (err) {
       next(err);
@@ -103,11 +123,11 @@ export const communityController = {
       const id = assertUuid(req.params.id, 'communityId');
       const community = await CommunityModel.findById(id);
       if (!community) throw new HttpError(404, 'Community not found', 'NOT_FOUND');
-      if (community.is_private && String(community.owner_id) !== req.user!.sub) {
+      if (community.is_private && String(community.creator_id) !== req.user!.sub) {
         throw new HttpError(403, 'This is a private community. Invite or owner approval is required.', 'PRIVATE_COMMUNITY');
       }
-      await CommunityModel.join(community.id, req.user!.sub);
-      res.json({ success: true, joined: true, communityId: community.id });
+      const membersCount = await CommunityModel.join(community.id, req.user!.sub);
+      res.json({ success: true, joined: true, communityId: community.id, membersCount });
     } catch (err) {
       next(err);
     }
@@ -118,11 +138,11 @@ export const communityController = {
       const id = assertUuid(req.params.id, 'communityId');
       const community = await CommunityModel.findById(id);
       if (!community) throw new HttpError(404, 'Community not found', 'NOT_FOUND');
-      if (String(community.owner_id) === req.user!.sub) {
+      if (String(community.creator_id) === req.user!.sub) {
         throw new HttpError(400, 'Community owner cannot leave; transfer ownership or delete the community', 'OWNER_CANNOT_LEAVE');
       }
-      await CommunityModel.leave(id, req.user!.sub);
-      res.json({ success: true, joined: false, communityId: id });
+      const membersCount = await CommunityModel.leave(id, req.user!.sub);
+      res.json({ success: true, joined: false, communityId: id, membersCount });
     } catch (err) {
       next(err);
     }
@@ -160,7 +180,8 @@ export const communityController = {
 
   async myCommunities(req: Request, res: Response, next: NextFunction) {
     try {
-      const communities = await CommunityModel.listByUser(req.user!.sub);
+      const rows = await CommunityModel.listByUser(req.user!.sub);
+      const communities = await hydrateCommunityCards(rows as Array<Record<string, unknown>>, req.user!.sub);
       res.json({ success: true, communities });
     } catch (err) {
       next(err);
