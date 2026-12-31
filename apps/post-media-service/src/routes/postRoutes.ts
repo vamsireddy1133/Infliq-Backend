@@ -39,6 +39,7 @@ publicPostRoutes.delete('/:id', authenticate, mainController.post.remove);
 
 export const internalPostRoutes = Router();
 internalPostRoutes.get('/query', internalOnly, mainController.post.queryInternal);
+internalPostRoutes.post('/visible', internalOnly, mainController.post.visibleInternal);
 internalPostRoutes.post('/batch', internalOnly, mainController.post.batchInternal);
 internalPostRoutes.post('/by-authors', internalOnly, mainController.post.byAuthorsInternal);
 internalPostRoutes.patch('/:id/remove', internalOnly, mainController.post.removeInternal);

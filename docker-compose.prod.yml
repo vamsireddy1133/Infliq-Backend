@@ -74,6 +74,7 @@ services:
       WRITE_RATE_LIMIT_MAX: ${WRITE_RATE_LIMIT_MAX:-45}
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-}
       JWT_SECRET: ${JWT_SECRET}
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN}
       AUTH_SERVICE_URL: http://auth-user-service:3001
       SOCIAL_SERVICE_URL: http://social-graph-service:3002
       POSTS_SERVICE_URL: http://post-media-service:3003

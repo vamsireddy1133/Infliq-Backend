@@ -242,6 +242,15 @@ export const PostModel = {
     return db('posts').where({ id, status: 'published' }).first();
   },
 
+  /** Same public rules as searchPosts, for posts already picked by the search index. */
+  findSearchableByIds(postIds: string[]) {
+    return db('posts')
+      .whereIn('id', postIds)
+      .andWhere({ status: 'published', visibility: 'public', is_archived: false, is_draft: false })
+      .andWhereNot({ type: 'story' })
+      .andWhere((qb) => qb.whereNull('expires_at').orWhere('expires_at', '>', new Date()));
+  },
+
   findPublishedByIds(postIds: string[]) {
     return db('posts').whereIn('id', postIds).andWhere({ status: 'published', is_archived: false });
   },

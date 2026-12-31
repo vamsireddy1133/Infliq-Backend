@@ -4,6 +4,12 @@ import { AUTH_SERVICE_URL, ENGAGEMENT_SERVICE_URL, POSTS_SERVICE_URL, SOCIAL_SER
 import { AuditLogModel } from '../models/auditLog';
 import { internalFetch } from '../services/internalClient';
 
+// Limits above 200 are capped (not refused) so existing callers keep working
+export const auditLogQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).default(50).transform((n) => Math.min(n, 200)),
+  offset: z.coerce.number().int().min(0).max(1_000_000_000).default(0),
+});
+
 export const moderationController = {
   async listUsers(req: Request, res: Response, next: NextFunction) {
     try {
@@ -116,9 +122,9 @@ export const moderationController = {
 
   async listAuditLogs(req: Request, res: Response, next: NextFunction) {
     try {
-      const limit = Math.min(Number(req.query.limit || 50), 200);
-      const logs = await AuditLogModel.listRecent(limit);
-      res.json({ success: true, logs });
+      const { limit, offset } = auditLogQuerySchema.parse(req.query);
+      const { logs, total } = await AuditLogModel.listPage(limit, offset);
+      res.json({ success: true, logs, total, limit, offset, hasMore: offset + logs.length < total });
     } catch (err) {
       next(err);
     }

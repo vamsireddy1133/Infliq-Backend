@@ -1,4 +1,5 @@
 import { logger, serviceTargets } from '../config';
+import { keepActiveUsers, loadCommunities, loadVisiblePosts } from './searchVisibility';
 
 const TYPESENSE_URL = (process.env.TYPESENSE_URL || '').replace(/\/$/, '');
 const TYPESENSE_API_KEY = process.env.TYPESENSE_API_KEY || 'infliq-typesense-prod-key-2026';
@@ -101,6 +102,49 @@ async function importJsonl(collection: string, docs: Array<Record<string, unknow
   }
 }
 
+// Ids travel in the URL, which Typesense limits to 4000 characters
+const PURGE_BATCH = 50;
+
+async function listIndexedIds(collection: string): Promise<string[]> {
+  const res = await tsFetch(`/collections/${collection}/documents/export?include_fields=id`);
+  if (!res.ok) throw new Error(`Typesense export of ${collection} failed with ${res.status}`);
+  return (await res.text())
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => String((JSON.parse(line) as { id: string }).id));
+}
+
+/** Removes index entries whose database record is gone. Only ids the owning service reports as gone are deleted. */
+async function purgeDeleted(collection: string, findGone: (ids: string[]) => Promise<string[]>): Promise<number> {
+  const ids = await listIndexedIds(collection);
+  let removed = 0;
+  for (let i = 0; i < ids.length; i += PURGE_BATCH) {
+    const gone = await findGone(ids.slice(i, i + PURGE_BATCH));
+    if (gone.length === 0) continue;
+    const res = await tsFetch(
+      `/collections/${collection}/documents?filter_by=${encodeURIComponent(`id:[${gone.join(',')}]`)}`,
+      { method: 'DELETE' }
+    );
+    if (!res.ok) throw new Error(`Typesense delete from ${collection} failed with ${res.status}`);
+    removed += gone.length;
+  }
+  return removed;
+}
+
+export async function purgeTypesenseIndex(): Promise<void> {
+  if (!TYPESENSE_URL) return;
+  try {
+    const posts = await purgeDeleted('posts', async (ids) => (await loadVisiblePosts(serviceTargets.posts, ids)).goneIds);
+    const communities = await purgeDeleted('communities', async (ids) => {
+      const found = new Set((await loadCommunities(serviceTargets.social, ids)).map((c) => String(c.id)));
+      return ids.filter((id) => !found.has(id));
+    });
+    if (posts + communities > 0) logger.info('Typesense stale entries removed', { posts, communities });
+  } catch (err) {
+    logger.warn('Typesense cleanup error', { error: err instanceof Error ? err.message : String(err) });
+  }
+}
+
 export async function syncTypesenseIndex(): Promise<{ users: number; posts: number; communities: number } | null> {
   if (!TYPESENSE_URL) return null;
   const ready = await ensureCollections();
@@ -178,12 +222,12 @@ export async function syncTypesenseIndex(): Promise<{ users: number; posts: numb
 
 export function startTypesenseSyncLoop(): void {
   if (!TYPESENSE_URL) return;
-  setTimeout(() => {
-    void syncTypesenseIndex();
-    setInterval(() => {
-      void syncTypesenseIndex();
-    }, 60_000);
-  }, 5_000);
+  const run = async () => {
+    await syncTypesenseIndex();
+    await purgeTypesenseIndex();
+    setTimeout(() => void run(), 60_000);
+  };
+  setTimeout(() => void run(), 5_000);
 }
 
 async function queryCollection(collection: string, params: Record<string, string>): Promise<Array<Record<string, unknown>> | null> {
@@ -197,9 +241,12 @@ async function queryCollection(collection: string, params: Record<string, string
 export async function searchWithTypesense(
   q: string,
   type: string,
-  limit: number
+  limit: number,
+  viewerId?: string
 ): Promise<{ users: unknown[]; posts: unknown[]; communities: unknown[] } | null> {
   if (!TYPESENSE_URL) return null;
+  // Ask for spares, since some hits may be removed by the live check
+  const perPage = String(Math.min(limit * 2, 100));
   try {
     const [uHits, pHits, cHits] = await Promise.all([
       type === 'all' || type === 'users'
@@ -209,7 +256,7 @@ export async function searchWithTypesense(
             query_by_weights: '5,3,1',
             prefix: 'true,true,false',
             num_typos: '2',
-            per_page: String(limit),
+            per_page: perPage,
           })
         : Promise.resolve([]),
       type === 'all' || type === 'posts'
@@ -219,7 +266,7 @@ export async function searchWithTypesense(
             query_by_weights: '5,4,3,2,2,1',
             prefix: 'true,true,true,true,true,true',
             num_typos: '2',
-            per_page: String(limit),
+            per_page: perPage,
           })
         : Promise.resolve([]),
       type === 'all' || type === 'communities'
@@ -229,7 +276,7 @@ export async function searchWithTypesense(
             query_by_weights: '5,3,1',
             prefix: 'true,true,false',
             num_typos: '2',
-            per_page: String(limit),
+            per_page: perPage,
           })
         : Promise.resolve([]),
     ]);
@@ -247,24 +294,21 @@ export async function searchWithTypesense(
       accountType: d.accountType || 'personal',
     }));
 
-    const posts = (pHits || []).map((d) => {
-      try {
-        return JSON.parse(String(d.rawJson));
-      } catch {
-        return d;
-      }
-    });
+    const idsOf = (hits: Array<Record<string, unknown>> | null) => (hits || []).map((d) => String(d.id));
+    const [liveUsers, livePosts, liveCommunities] = await Promise.all([
+      keepActiveUsers(serviceTargets.auth, users),
+      loadVisiblePosts(serviceTargets.posts, idsOf(pHits), viewerId),
+      loadCommunities(serviceTargets.social, idsOf(cHits), viewerId),
+    ]);
 
-    const communities = (cHits || []).map((d) => {
-      try {
-        return JSON.parse(String(d.rawJson));
-      } catch {
-        return d;
-      }
-    });
-
-    return { users, posts, communities };
-  } catch {
+    return {
+      users: liveUsers.slice(0, limit),
+      posts: livePosts.posts.slice(0, limit),
+      communities: liveCommunities.slice(0, limit),
+    };
+  } catch (err) {
+    // The caller falls back to searching the database directly
+    logger.warn('Typesense search failed', { error: err instanceof Error ? err.message : String(err) });
     return null;
   }
 }

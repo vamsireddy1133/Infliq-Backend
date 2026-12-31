@@ -34,6 +34,13 @@ export const RATE_LIMIT_PER_MIN = Number(process.env.RATE_LIMIT_PER_MIN || 300);
 export const AUTH_RATE_LIMIT_MAX = Number(process.env.AUTH_RATE_LIMIT_MAX || 15);
 export const WRITE_RATE_LIMIT_MAX = Number(process.env.WRITE_RATE_LIMIT_MAX || 45);
 
+// Longest the gateway waits for a service to start answering
+export const PROXY_TIMEOUT_MS = Number(process.env.PROXY_TIMEOUT_MS || 15_000);
+// Email, Firebase, payment provider and admin report calls
+export const PROXY_SLOW_TIMEOUT_MS = Number(process.env.PROXY_SLOW_TIMEOUT_MS || 30_000);
+// Completing multi-gigabyte S3 uploads
+export const PROXY_UPLOAD_TIMEOUT_MS = Number(process.env.PROXY_UPLOAD_TIMEOUT_MS || 60_000);
+
 export const redis = createRedisClient();
 
 export const serviceTargets = {

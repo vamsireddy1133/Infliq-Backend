@@ -4,7 +4,7 @@ export const openApiSpec = {
     title: 'INFLIQ API',
     version: '2.2.0',
     description:
-      'Unified Production API Gateway for INFLIQ Mobile & Web. Tap any module below to expand its endpoints, or use the global search bar above to check if an API is available.',
+      'Unified Production API Gateway for INFLIQ Mobile & Web. Tap any module below to expand its endpoints, or use the global search bar above to check if an API is available.\n\n**Versioning:** every `/api/...` URL is also available as `/api/v1/...`. Unversioned URLs mean v1. Within v1, response fields are only added, never renamed or removed; breaking changes will ship as `/api/v2`. Responses carry `X-API-Version`.\n\n**Slow or failing services:** `504 GATEWAY_TIMEOUT` means the service took too long, so check before retrying a write. `503 SERVICE_UNAVAILABLE` means it is paused while it recovers: wait for the seconds in `Retry-After`.',
   },
   tags: [
     { name: 'Authentication', description: 'Login, Register, Email & Phone OTP, Firebase Phone Verify, Password Reset, Sessions & 2FA' },
@@ -1161,7 +1161,7 @@ export const openApiSpec = {
         },
         responses: { '201': { description: 'Created' } },
       },
-      get: { tags: ['Posts, Stories & Media'], summary: 'List posts with filters (type, feedChannel, communityId, authorId, category)', responses: { '200': { description: 'OK' } } },
+      get: { tags: ['Posts, Stories & Media'], summary: 'List posts with filters (type, feedChannel, communityId, authorId, category). Each post includes taggedUsers[] { id, username, name, avatar, isVerified }', responses: { '200': { description: 'OK' } } },
     },
     '/api/posts/stories': { get: { tags: ['Posts, Stories & Media'], summary: 'List active 24h stories (own + following, sorted unseen-first with hasSeen)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
     '/api/posts/stories/archive': { get: { tags: ['Posts, Stories & Media'], 'x-new': true, summary: 'List owner expired/archived stories (Story Archive)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
@@ -1216,7 +1216,7 @@ export const openApiSpec = {
       delete: { tags: ['Posts, Stories & Media'], 'x-new': true, summary: 'Delete a Story Highlight', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Deleted' } } },
     },
     '/api/posts/drafts': {
-      get: { tags: ['Posts, Stories & Media'], 'x-new': true, summary: 'List saved post drafts', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
+      get: { tags: ['Posts, Stories & Media'], 'x-new': true, summary: 'List saved post drafts, each with taggedUsers[] { id, username, name, avatar, isVerified }', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
       post: {
         tags: ['Posts, Stories & Media'],
         'x-new': true,
@@ -1544,7 +1544,7 @@ export const openApiSpec = {
                   topic: { type: 'string', minLength: 5, maxLength: 240, example: 'Should short-form video replace blogs?' },
                   description: { type: 'string', maxLength: 2000 },
                   category: { type: 'string', maxLength: 60, example: 'tech' },
-                  options: { type: 'array', minItems: 2, maxItems: 4, items: { type: 'string' }, example: ['Agree', 'Disagree'] },
+                  options: { type: 'array', minItems: 2, maxItems: 4, uniqueItems: true, description: 'Must all be different (case and surrounding spaces ignored), otherwise 400 VALIDATION_ERROR', items: { type: 'string', maxLength: 100 }, example: ['Agree', 'Disagree'] },
                   closesAt: { type: 'string', format: 'date-time', nullable: true },
                 },
               },
@@ -1603,10 +1603,11 @@ export const openApiSpec = {
       get: {
         tags: ['Feeds'],
         'x-new': true,
-        summary: 'Unified Global Search across users, posts & communities (?q=...&type=all|users|posts|communities)',
+        summary: 'Unified Global Search across users, posts & communities. Send the access token when signed in: private accounts and communities only appear to people allowed to see them',
         parameters: [
           { name: 'q', in: 'query', required: true, schema: { type: 'string', example: 'travel' } },
           { name: 'type', in: 'query', required: false, schema: { type: 'string', enum: ['all', 'users', 'posts', 'communities'] } },
+          { name: 'limit', in: 'query', required: false, schema: { type: 'integer', default: 20, minimum: 1, maximum: 50 } },
         ],
         responses: { '200': { description: 'OK' } },
       },
@@ -2521,13 +2522,16 @@ export const openApiSpec = {
     '/api/admin/audit-logs': {
       get: {
         tags: ['Admin'],
-        summary: 'Immutable admin audit logs (?limit=50, max 200)',
+        summary: 'Immutable admin audit logs, newest first, paged with limit + offset (returns total & hasMore)',
         security: [{ bearerAuth: [] }],
-        parameters: [{ name: 'limit', in: 'query', schema: { type: 'integer', default: 50, maximum: 200 } }],
+        parameters: [
+          { name: 'limit', in: 'query', schema: { type: 'integer', default: 50, minimum: 1, maximum: 200 } },
+          { name: 'offset', in: 'query', schema: { type: 'integer', default: 0, minimum: 0 } },
+        ],
         responses: {
           '200': {
             description: 'OK',
-            content: { 'application/json': { example: { success: true, logs: [{ id: 'uuid', admin_id: 'uuid', action: 'user.status.updated', target_type: 'user', target_id: 'uuid', created_at: '2026-12-30T07:00:00Z' }] } } },
+            content: { 'application/json': { example: { success: true, logs: [{ id: 'uuid', admin_id: 'uuid', action: 'user.status.updated', target_type: 'user', target_id: 'uuid', created_at: '2026-12-30T07:00:00Z' }], total: 412, limit: 50, offset: 0, hasMore: true } } },
           },
         },
       },

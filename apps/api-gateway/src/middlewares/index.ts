@@ -13,7 +13,7 @@ import {
 } from '../config';
 
 export const securityMiddleware = helmet();
-export const corsMiddleware = cors({ origin: ALLOWED_ORIGINS, credentials: true });
+export const corsMiddleware = cors({ origin: ALLOWED_ORIGINS, credentials: true, exposedHeaders: ['X-API-Version', 'Retry-After'] });
 
 function extractUserOrIpKey(req: Request): string {
   const header = req.headers.authorization || '';

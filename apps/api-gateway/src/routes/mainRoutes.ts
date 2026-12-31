@@ -1,9 +1,11 @@
 import express, { Router } from 'express';
-import { createProxyMiddleware } from 'http-proxy-middleware';
 import swaggerUi from 'swagger-ui-express';
-import { logger, redis, serviceTargets } from '../config';
+import { verifyAccessToken } from '@infliq/shared';
+import { logger, PROXY_SLOW_TIMEOUT_MS, PROXY_TIMEOUT_MS, PROXY_UPLOAD_TIMEOUT_MS, redis, serviceTargets } from '../config';
 import { authRateLimiter, writeRateLimiter } from '../middlewares';
 import { openApiSpec } from '../openapi';
+import { CircuitBreaker } from '../services/circuitBreaker';
+import { createResilientProxy } from '../services/resilientProxy';
 import { searchWithTypesense } from '../services/typesenseService';
 import { INFLIQ_LOGO_SVG, INFLIQ_SWAGGER_CSS, INFLIQ_SWAGGER_JS } from '../swaggerTheme';
 
@@ -75,21 +77,29 @@ mainRoutes.use(
   })
 );
 
-function mountProxy(prefix: string, target: string) {
+// One breaker per service, shared by all of its route prefixes
+const breakers = new Map<string, CircuitBreaker>();
+
+function breakerFor(target: string): CircuitBreaker {
+  let breaker = breakers.get(target);
+  if (!breaker) {
+    breaker = new CircuitBreaker({
+      onStateChange: (from, to) => logger.warn('Circuit breaker state changed', { target, from, to }),
+    });
+    breakers.set(target, breaker);
+  }
+  return breaker;
+}
+
+function mountProxy(prefix: string, target: string, timeoutMs = PROXY_TIMEOUT_MS) {
   mainRoutes.use(
     prefix,
-    createProxyMiddleware({
+    createResilientProxy({
+      prefix,
       target,
-      changeOrigin: true,
-      pathRewrite: (p) => `${prefix}${p}`,
-      on: {
-        error: (err, _req, res) => {
-          logger.error('Upstream proxy error', { prefix, target, error: err.message });
-          if ('status' in res && typeof res.status === 'function') {
-            res.status(502).json({ success: false, code: 'BAD_GATEWAY', error: 'Upstream service unavailable' });
-          }
-        },
-      },
+      timeoutMs,
+      breaker: breakerFor(target),
+      logError: (message, meta) => logger.error(message, meta),
     })
   );
 }
@@ -116,11 +126,20 @@ mainRoutes.use('/api/posts', (req, res, next) => {
   return writeRateLimiter(req, res, next);
 });
 
+function viewerIdOf(authorization?: string): string | undefined {
+  if (!authorization?.startsWith('Bearer ')) return undefined;
+  try {
+    return verifyAccessToken(authorization.slice(7).trim()).sub;
+  } catch {
+    return undefined;
+  }
+}
+
 // Unified Global Search API (Typesense typo-tolerant engine with Postgres fallback)
 mainRoutes.get('/api/search', async (req, res) => {
   const q = String(req.query.q || '').trim();
   const type = String(req.query.type || 'all').toLowerCase();
-  const limit = Math.min(Number(req.query.limit || 20), 50);
+  const limit = Math.min(Math.max(Math.trunc(Number(req.query.limit)) || 20, 1), 50);
 
   if (!q) {
     res.json({ success: true, engine: 'typesense', query: '', users: [], posts: [], communities: [] });
@@ -128,7 +147,8 @@ mainRoutes.get('/api/search', async (req, res) => {
   }
 
   // 1. Primary: Typesense (sub-10ms fuzzy typo-tolerant + weighted prefix search)
-  const tsResult = await searchWithTypesense(q, type, limit);
+  // Results are re-checked live, so deleted or private content never comes from the index
+  const tsResult = await searchWithTypesense(q, type, limit, viewerIdOf(req.headers.authorization));
   if (tsResult) {
     res.json({
       success: true,
@@ -209,24 +229,24 @@ mainRoutes.get('/api/users/:id/highlights', async (req, res) => {
 });
 
 // Phase 1 active routes
-mountProxy('/api/auth', serviceTargets.auth);
+mountProxy('/api/auth', serviceTargets.auth, PROXY_SLOW_TIMEOUT_MS);
 mountProxy('/api/users', serviceTargets.auth);
-mountProxy('/api/support', serviceTargets.auth);
+mountProxy('/api/support', serviceTargets.auth, PROXY_SLOW_TIMEOUT_MS);
 mountProxy('/api/social', serviceTargets.social);
 mountProxy('/api/posts', serviceTargets.posts);
-mountProxy('/api/media', serviceTargets.posts);
-mountProxy('/api/vision', serviceTargets.posts);
+mountProxy('/api/media', serviceTargets.posts, PROXY_UPLOAD_TIMEOUT_MS);
+mountProxy('/api/vision', serviceTargets.posts, PROXY_UPLOAD_TIMEOUT_MS);
 mountProxy('/api/events', serviceTargets.posts);
 mountProxy('/api/hashtags', serviceTargets.posts);
 mountProxy('/api/analytics', serviceTargets.posts);
 mountProxy('/api/debates', serviceTargets.posts);
 mountProxy('/api/feed', serviceTargets.feed);
 mountProxy('/api/engagement', serviceTargets.engagement);
-mountProxy('/api/admin', serviceTargets.admin);
+mountProxy('/api/admin', serviceTargets.admin, PROXY_SLOW_TIMEOUT_MS);
 mountProxy('/api/content', serviceTargets.admin);
 mountProxy('/legal', serviceTargets.admin);
 mountProxy('/delete-account', serviceTargets.admin);
-mountProxy('/api/payments', serviceTargets.payments);
+mountProxy('/api/payments', serviceTargets.payments, PROXY_SLOW_TIMEOUT_MS);
 mountProxy('/api/notifications', serviceTargets.notifications);
 
 // Phase 2 & 3 route placeholders

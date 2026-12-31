@@ -19,4 +19,5 @@ internalFollowRoutes.get('/blocked-ids/:userId', internalOnly, mainController.fo
 internalFollowRoutes.get('/muted-ids/:userId', internalOnly, mainController.follow.getMutedIdsInternal);
 internalFollowRoutes.get('/is-blocked', internalOnly, mainController.follow.isBlockedInternal);
 internalFollowRoutes.get('/is-following', internalOnly, mainController.follow.isFollowingInternal);
+internalFollowRoutes.post('/communities/by-ids', internalOnly, mainController.community.byIdsInternal);
 internalFollowRoutes.get('/communities/:id/member/:userId', internalOnly, mainController.community.checkMembershipInternal);

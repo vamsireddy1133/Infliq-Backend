@@ -4,6 +4,8 @@ import { assertUuid, getInternalServiceToken, getUserSummaries, HttpError, KAFKA
 import { kafkaProducer, logger, redis, SOCIAL_SERVICE_URL } from '../config';
 import { MediaModel } from '../models/media';
 import { createPostSchema, extractHashtagsFromText, PostModel, resolveAudioTrack, updatePostSchema } from '../models/post';
+import { attachTaggedUsers } from '../models/taggedUsers';
+import { filterViewablePosts } from '../services/viewerAccess';
 
 async function fetchSocialIds(path: string): Promise<string[]> {
   try {
@@ -33,16 +35,16 @@ async function checkSocialFlag(path: string, key: string): Promise<boolean> {
   }
 }
 
-async function checkCommunityMembership(communityId: string, userId: string): Promise<{ exists: boolean; isPrivate: boolean; isMember: boolean }> {
+async function checkCommunityMembership(communityId: string, userId: string): Promise<{ exists: boolean; isPrivate: boolean; isMember: boolean; failed?: boolean }> {
   try {
     const res = await fetch(`${SOCIAL_SERVICE_URL}/internal/social/communities/${communityId}/member/${userId}`, {
       headers: { 'x-internal-token': getInternalServiceToken() },
       signal: AbortSignal.timeout(3000),
     });
-    if (!res.ok) return { exists: true, isPrivate: false, isMember: false };
+    if (!res.ok) return { exists: true, isPrivate: false, isMember: false, failed: true };
     return (await res.json()) as { exists: boolean; isPrivate: boolean; isMember: boolean };
   } catch {
-    return { exists: true, isPrivate: false, isMember: false };
+    return { exists: true, isPrivate: false, isMember: false, failed: true };
   }
 }
 
@@ -58,7 +60,8 @@ async function attachMedia(posts: Array<Record<string, unknown>>): Promise<Array
   for (const m of mediaRows as Array<Record<string, unknown>>) {
     mediaMap.set(String(m.id), m);
   }
-  return posts.map((p) => {
+  const withTags = await attachTaggedUsers(posts, (ids) => getUserSummaries(redis, ids));
+  return withTags.map((p) => {
     const ids = Array.isArray(p.media_ids) ? (p.media_ids as string[]) : [];
     return {
       ...p,
@@ -93,6 +96,15 @@ async function hydratePosts(
       hideShareCount: Boolean(p.hide_share_count),
       commentsDisabled: Boolean(p.comments_disabled),
     };
+  });
+}
+
+/** Removes posts from private accounts the viewer does not follow and private communities they have not joined. */
+function onlyViewable(posts: Array<Record<string, unknown>>, viewerId?: string) {
+  return filterViewablePosts(posts, viewerId, {
+    loadSummaries: (ids) => getUserSummaries(redis, ids),
+    loadFollowingIds: (id) => fetchSocialIds(`/internal/social/following-ids/${id}`),
+    checkCommunity: (communityId, userId) => checkCommunityMembership(communityId, userId),
   });
 }
 
@@ -280,7 +292,7 @@ export const postController = {
       }
       const viewerId = req.user?.sub;
       const excludeAuthorIds = viewerId ? await fetchSocialIds(`/internal/social/blocked-ids/${viewerId}`) : [];
-      const posts = await PostModel.searchPosts(q, excludeAuthorIds, limit, offset);
+      const posts = await onlyViewable(await PostModel.searchPosts(q, excludeAuthorIds, limit, offset), viewerId);
       res.json({ success: true, posts: await hydratePosts(posts, viewerId) });
     } catch (err) {
       next(err);
@@ -578,6 +590,28 @@ export const postController = {
         .catch((err) => logger.error('Failed to publish post.deleted', { postId, error: err.message }));
 
       res.json({ success: true });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  /** Live permission check for posts found through the search index. */
+  async visibleInternal(req: Request, res: Response, next: NextFunction) {
+    try {
+      const { postIds, viewerId } = z
+        .object({ postIds: z.array(z.string().uuid()).max(100), viewerId: z.string().uuid().optional() })
+        .parse(req.body);
+      const rows: Array<Record<string, unknown>> = postIds.length > 0 ? await PostModel.findSearchableByIds(postIds) : [];
+      const byId = new Map(rows.map((p) => [String(p.id), p]));
+      const blocked = new Set(viewerId ? await fetchSocialIds(`/internal/social/blocked-ids/${viewerId}`) : []);
+      const ordered = postIds
+        .flatMap((id): Array<Record<string, unknown>> => {
+          const post = byId.get(id);
+          return post ? [post] : [];
+        })
+        .filter((p) => !blocked.has(String(p.author_id)));
+      const posts = await onlyViewable(ordered, viewerId);
+      res.json({ posts: await hydratePosts(posts, viewerId), goneIds: postIds.filter((id) => !byId.has(id)) });
     } catch (err) {
       next(err);
     }

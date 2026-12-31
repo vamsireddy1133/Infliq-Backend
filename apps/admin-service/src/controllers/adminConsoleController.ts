@@ -704,12 +704,17 @@ export const adminConsoleController = {
       const allCnt = Number((totalInvoicesCount as { cnt?: string | number } | undefined)?.cnt || 0);
       const renewalRate = allCnt > 0 ? Number(((paidCnt / allCnt) * 100).toFixed(1)) : 0;
 
-      const formattedPlans = (plans as Array<Record<string, unknown>>).map((p) => ({
-        ...p,
-        priceMonthly: Number(p.price_monthly || 0),
-        isPopular: Boolean(p.is_popular),
-        subscribersCount: p.slug === 'starter' ? activeUsers : 0,
-      }));
+      const formattedPlans = (plans as Array<Record<string, unknown>>).map((p) => {
+        const subscribers = p.slug === 'starter' ? activeUsers : 0;
+        return {
+          ...p,
+          priceMonthly: Number(p.price_monthly || 0),
+          isPopular: Boolean(p.is_popular),
+          // Overrides the seeded subscribers_count column so both spellings agree
+          subscribers_count: subscribers,
+          subscribersCount: subscribers,
+        };
+      });
       res.json({
         success: true,
         summary: { totalActiveSubscribers: activeUsers, combinedMrr, renewalRate },

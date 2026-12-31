@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import type { Request, Response, NextFunction } from 'express';
+import { z } from 'zod';
 import { assertUuid, getUserSummaries, HttpError } from '@infliq/shared';
 import { db, redis } from '../config';
 import {
@@ -183,6 +184,19 @@ export const communityController = {
       const rows = await CommunityModel.listByUser(req.user!.sub);
       const communities = await hydrateCommunityCards(rows as Array<Record<string, unknown>>, req.user!.sub);
       res.json({ success: true, communities });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async byIdsInternal(req: Request, res: Response, next: NextFunction) {
+    try {
+      const { ids, viewerId } = z
+        .object({ ids: z.array(z.string().uuid()).max(100), viewerId: z.string().uuid().optional() })
+        .parse(req.body);
+      const rows: Array<Record<string, unknown>> = ids.length > 0 ? await db('communities').whereIn('id', ids) : [];
+      const cards = new Map((await hydrateCommunityCards(rows, viewerId)).map((c) => [String(c.id), c]));
+      res.json({ communities: ids.map((id) => cards.get(id)).filter(Boolean) });
     } catch (err) {
       next(err);
     }

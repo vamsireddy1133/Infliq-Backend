@@ -2,6 +2,7 @@ import express from 'express';
 import { createHealthRouter, disableApiCaching } from '@infliq/shared';
 import { logger, PORT, redis, serviceTargets } from './config';
 import { corsMiddleware, rateLimitMiddleware, securityMiddleware } from './middlewares';
+import { apiVersionMiddleware } from './middlewares/apiVersion';
 import mainRoutes from './routes/mainRoutes';
 import { startTypesenseSyncLoop } from './services/typesenseService';
 
@@ -10,6 +11,7 @@ disableApiCaching(app);
 app.set('trust proxy', 1);
 app.use(securityMiddleware);
 app.use(corsMiddleware);
+app.use(apiVersionMiddleware);
 app.use(rateLimitMiddleware);
 
 app.use(

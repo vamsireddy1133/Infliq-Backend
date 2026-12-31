@@ -4,6 +4,8 @@ import { assertUuid, getUserSummaries, HttpError } from '@infliq/shared';
 import { db, redis } from '../config';
 import { MediaModel } from '../models/media';
 import { createPostSchema, extractHashtagsFromText, PostModel, resolveAudioTrack } from '../models/post';
+import { createDebateSchema } from '../models/debate';
+import { attachTaggedUsers } from '../models/taggedUsers';
 
 const createHighlightSchema = z.object({
   title: z.string().min(1).max(80),
@@ -33,28 +35,21 @@ const createEventSchema = z.object({
   currency: z.string().max(8).default('INR'),
 });
 
-const createDebateSchema = z.object({
-  topic: z.string().min(5).max(240),
-  description: z.string().max(2000).default(''),
-  category: z.string().max(60).default('general'),
-  options: z.array(z.string().min(1).max(100)).min(2).max(4).default(['Agree', 'Disagree']),
-  closesAt: z.string().datetime().nullable().optional(),
-});
-
 async function hydrateSimplePosts(posts: Array<Record<string, unknown>>, viewerId?: string) {
   if (posts.length === 0) return [];
   const authorIds = posts.filter((p) => !p.is_anonymous).map((p) => String(p.author_id));
   const mediaIds = Array.from(
     new Set(posts.flatMap((p) => (Array.isArray(p.media_ids) ? (p.media_ids as string[]).map(String) : [])))
   );
-  const [summaries, mediaRows] = await Promise.all([
+  const [summaries, mediaRows, withTags] = await Promise.all([
     getUserSummaries(redis, authorIds),
     mediaIds.length > 0 ? MediaModel.findByIds(mediaIds) : Promise.resolve([]),
+    attachTaggedUsers(posts, (ids) => getUserSummaries(redis, ids)),
   ]);
   const mediaMap = new Map<string, Record<string, unknown>>();
   for (const m of mediaRows as Array<Record<string, unknown>>) mediaMap.set(String(m.id), m);
 
-  return posts.map((p) => {
+  return withTags.map((p) => {
     const ids = Array.isArray(p.media_ids) ? (p.media_ids as string[]) : [];
     const isAnon = Boolean(p.is_anonymous);
     const isOwner = Boolean(viewerId && String(p.author_id) === viewerId);
@@ -429,7 +424,8 @@ export const extendedFeaturesController = {
           is_draft: true,
         })
         .returning('*');
-      res.status(201).json({ success: true, draft });
+      const [hydrated] = await hydrateSimplePosts([draft], req.user!.sub);
+      res.status(201).json({ success: true, draft: hydrated });
     } catch (err) {
       next(err);
     }
@@ -453,7 +449,8 @@ export const extendedFeaturesController = {
         .update({ ...fields, updated_at: db.fn.now() })
         .returning('*');
       if (!updated) throw new HttpError(404, 'Draft not found', 'NOT_FOUND');
-      res.json({ success: true, draft: updated });
+      const [hydrated] = await hydrateSimplePosts([updated], req.user!.sub);
+      res.json({ success: true, draft: hydrated });
     } catch (err) {
       next(err);
     }
@@ -512,7 +509,8 @@ export const extendedFeaturesController = {
           scheduled_for: scheduledFor,
         })
         .returning('*');
-      res.status(201).json({ success: true, post });
+      const [hydrated] = await hydrateSimplePosts([post], req.user!.sub);
+      res.status(201).json({ success: true, post: hydrated });
     } catch (err) {
       next(err);
     }
