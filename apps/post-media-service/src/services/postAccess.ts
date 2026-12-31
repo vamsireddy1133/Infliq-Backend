@@ -1,4 +1,4 @@
-import { createPostViewerFilter, getInternalServiceToken, HttpError } from '@infliq/shared';
+import { createPostViewerFilter, getInternalServiceToken, getUserSummaries, HttpError } from '@infliq/shared';
 import { redis, SOCIAL_SERVICE_URL } from '../config';
 
 export const onlyViewable = createPostViewerFilter(redis, SOCIAL_SERVICE_URL);
@@ -69,6 +69,12 @@ export async function assertCanAccessPost(
   }
   // Private accounts and private communities: only accepted followers and members
   if ((await onlyViewable([post], viewerId)).length === 0) {
-    throw new HttpError(403, 'You do not have access to this post', 'PRIVATE_ACCOUNT');
+    // Name the author only when their own privacy setting is the reason. Anonymous authors are never named.
+    const hiddenByAccount = !post.is_anonymous && (await onlyViewable([{ ...post, community_id: null }], viewerId)).length === 0;
+    if (!hiddenByAccount) throw new HttpError(403, 'Join this private community to view its posts', 'PRIVATE_COMMUNITY');
+    const author = (await getUserSummaries(redis, [authorId])).get(authorId);
+    throw new HttpError(403, 'This account is private', 'PRIVATE_ACCOUNT', {
+      author: author ? { id: author.id, username: author.username, name: author.name, avatar: author.avatar } : null,
+    });
   }
 }

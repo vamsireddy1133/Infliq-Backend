@@ -32,7 +32,9 @@ export class HttpError extends Error {
   constructor(
     public readonly statusCode: number,
     message: string,
-    public readonly code = 'ERROR'
+    public readonly code = 'ERROR',
+    /** Extra fields for the client. They are sent as they are, so never put private data here. */
+    public readonly extra: Record<string, unknown> = {}
   ) {
     super(message);
     this.name = 'HttpError';

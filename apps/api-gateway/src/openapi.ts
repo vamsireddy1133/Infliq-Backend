@@ -1451,7 +1451,7 @@ export const openApiSpec = {
       get: { tags: ['Posts, Stories & Media'], 'x-new': true, summary: 'List authenticated user in-progress Vision videos with resume timestamps', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
     },
     '/api/vision/{id}': {
-      get: { tags: ['Posts, Stories & Media'], 'x-new': true, summary: 'View single Vision long video (HLS/CDN playback URLs, chapters, watchProgress & relatedVideos)', responses: { '200': { description: 'OK' }, '403': { description: 'PRIVATE_ACCOUNT, FORBIDDEN or BLOCKED: the viewer may not see this post' }, '404': { description: 'Deleted, archived or expired' } } },
+      get: { tags: ['Posts, Stories & Media'], 'x-new': true, summary: 'View single Vision long video (HLS/CDN playback URLs, chapters, watchProgress & relatedVideos)', responses: { '200': { description: 'OK' }, '403': { description: 'PRIVATE_ACCOUNT (includes author, for a Follow button), PRIVATE_COMMUNITY, FORBIDDEN or BLOCKED: the viewer may not see this post', content: { 'application/json': { example: { success: false, code: 'PRIVATE_ACCOUNT', error: 'This account is private', author: { id: '7d1f6f52-2c25-44c0-9d8c-22c46d4c77f1', username: 'qa_user', name: 'QA User', avatar: null } } } } }, '404': { description: 'Deleted, archived or expired' } } },
     },
     '/api/vision/{id}/progress': {
       post: {
@@ -1617,7 +1617,7 @@ export const openApiSpec = {
     '/api/posts/ghost-notes': { get: { tags: ['Posts, Stories & Media'], summary: 'List Ghost Notes', responses: { '200': { description: 'OK' } } } },
     '/api/posts/archived': { get: { tags: ['Posts, Stories & Media'], summary: 'List archived posts (Tools -> Saved & archived)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
     '/api/posts/{id}': {
-      get: { tags: ['Posts, Stories & Media'], summary: 'Get post detail with media, author & taggedUsers', responses: { '200': { description: 'OK' }, '403': { description: 'PRIVATE_ACCOUNT, FORBIDDEN or BLOCKED: the viewer may not see this post' }, '404': { description: 'Deleted, archived or expired' } } },
+      get: { tags: ['Posts, Stories & Media'], summary: 'Get post detail with media, author & taggedUsers', responses: { '200': { description: 'OK' }, '403': { description: 'PRIVATE_ACCOUNT (includes author, for a Follow button), PRIVATE_COMMUNITY, FORBIDDEN or BLOCKED: the viewer may not see this post', content: { 'application/json': { example: { success: false, code: 'PRIVATE_ACCOUNT', error: 'This account is private', author: { id: '7d1f6f52-2c25-44c0-9d8c-22c46d4c77f1', username: 'qa_user', name: 'QA User', avatar: null } } } } }, '404': { description: 'Deleted, archived or expired' } } },
       patch: {
         tags: ['Posts, Stories & Media'],
         summary: 'Edit post, toggle archive, or update engagement controls (hideLikeCount, hideShareCount, commentsDisabled)',
@@ -1734,10 +1734,10 @@ export const openApiSpec = {
 
     // Engagement Service (Service #6 — Mobile + Web Figma aligned)
     '/api/engagement/posts/{postId}/like': {
-      post: { tags: ['Engagement'], summary: 'Like a post', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' }, '403': { description: 'PRIVATE_ACCOUNT, FORBIDDEN or BLOCKED: the viewer may not see this post' }, '404': { description: 'Post not found' } } },
+      post: { tags: ['Engagement'], summary: 'Like a post', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' }, '403': { description: 'PRIVATE_ACCOUNT, PRIVATE_COMMUNITY, FORBIDDEN or BLOCKED: the viewer may not see this post' }, '404': { description: 'Post not found' } } },
       delete: { tags: ['Engagement'], summary: 'Unlike a post', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
     },
-    '/api/engagement/posts/{postId}/likes': { get: { tags: ['Engagement'], summary: 'List users who liked a post. Send the access token when signed in; private-account posts answer only the author and accepted followers', responses: { '200': { description: 'OK' }, '403': { description: 'PRIVATE_ACCOUNT, FORBIDDEN or BLOCKED: the viewer may not see this post' }, '404': { description: 'Post not found' } } } },
+    '/api/engagement/posts/{postId}/likes': { get: { tags: ['Engagement'], summary: 'List users who liked a post. Send the access token when signed in; private-account posts answer only the author and accepted followers', responses: { '200': { description: 'OK' }, '403': { description: 'PRIVATE_ACCOUNT, PRIVATE_COMMUNITY, FORBIDDEN or BLOCKED: the viewer may not see this post' }, '404': { description: 'Post not found' } } } },
     '/api/engagement/posts/{postId}/react': {
       post: {
         tags: ['Engagement'],
@@ -1758,8 +1758,8 @@ export const openApiSpec = {
     '/api/engagement/saved': { get: { tags: ['Engagement'], summary: 'List saved posts (Tools -> Saved & archived)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
     '/api/engagement/posts/{postId}/share': { post: { tags: ['Engagement'], summary: 'Record share/send (in_app|copy_link|whatsapp|external)', security: [{ bearerAuth: [] }], responses: { '201': { description: 'Created' } } } },
     '/api/engagement/posts/{postId}/comments': {
-      post: { tags: ['Engagement'], summary: 'Add comment or reply (parentId)', security: [{ bearerAuth: [] }], responses: { '201': { description: 'Created' }, '403': { description: 'PRIVATE_ACCOUNT, FORBIDDEN or BLOCKED: the viewer may not see this post' }, '404': { description: 'Post not found' } } },
-      get: { tags: ['Engagement'], summary: 'List comments (?sort=top|newest&parentId=...). Send the access token when signed in; private-account posts answer only the author and accepted followers', responses: { '200': { description: 'OK' }, '403': { description: 'PRIVATE_ACCOUNT, FORBIDDEN or BLOCKED: the viewer may not see this post' }, '404': { description: 'Post not found' } } },
+      post: { tags: ['Engagement'], summary: 'Add comment or reply (parentId)', security: [{ bearerAuth: [] }], responses: { '201': { description: 'Created' }, '403': { description: 'PRIVATE_ACCOUNT, PRIVATE_COMMUNITY, FORBIDDEN or BLOCKED: the viewer may not see this post' }, '404': { description: 'Post not found' } } },
+      get: { tags: ['Engagement'], summary: 'List comments (?sort=top|newest&parentId=...). Send the access token when signed in; private-account posts answer only the author and accepted followers', responses: { '200': { description: 'OK' }, '403': { description: 'PRIVATE_ACCOUNT, PRIVATE_COMMUNITY, FORBIDDEN or BLOCKED: the viewer may not see this post' }, '404': { description: 'Post not found' } } },
     },
     '/api/engagement/comments/{commentId}': {
       delete: { tags: ['Engagement'], summary: 'Delete a comment or reply', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Deleted' } } },

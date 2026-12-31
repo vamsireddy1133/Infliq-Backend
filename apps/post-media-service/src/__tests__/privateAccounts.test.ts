@@ -16,6 +16,8 @@ const ONLY_ME = { ...post('00000000-0000-4000-8000-000000000003', OPEN), visibil
 const ARCHIVED = { ...post('00000000-0000-4000-8000-000000000004', OPEN), is_archived: true };
 const EXPIRED = { ...post('00000000-0000-4000-8000-000000000005', OPEN), type: 'story', expires_at: '2020-01-01T00:00:00Z' };
 const FOLLOWERS_ONLY = { ...post('00000000-0000-4000-8000-000000000006', OPEN), visibility: 'followers' };
+const CLUB = '00000000-0000-4000-8000-0000000000c1';
+const ANON_IN_CLUB = { ...post('00000000-0000-4000-8000-000000000007', ME), is_anonymous: true, community_id: CLUB };
 const ALL = [PRIVATE_POST, OPEN_POST, ONLY_ME, ARCHIVED, EXPIRED, FOLLOWERS_ONLY];
 
 let social: http.Server;
@@ -27,6 +29,7 @@ let extended: typeof import('../controllers/extendedFeaturesController').extende
 before(async () => {
   social = http.createServer((req, res) => {
     if (!followServiceUp) return void res.writeHead(500).end();
+    if (req.url?.includes(CLUB)) return void res.end(JSON.stringify({ exists: true, isPrivate: true, isMember: false }));
     const ids = req.url === `/internal/social/following-ids/${FOLLOWER}` ? [ME] : [];
     res.end(JSON.stringify({ ids, blocked: false }));
   });
@@ -43,7 +46,7 @@ before(async () => {
   Object.assign(PostModel, {
     listFiltered: async () => [PRIVATE_POST, OPEN_POST],
     findAccessRows: async (ids: string[]) => ALL.filter((p) => ids.includes(p.id)),
-    findPublishedById: async (id: string) => [PRIVATE_POST, OPEN_POST].find((p) => p.id === id),
+    findPublishedById: async (id: string) => [PRIVATE_POST, OPEN_POST, ANON_IN_CLUB].find((p) => p.id === id),
   });
   posts = (await import('../controllers/postController')).postController;
   extended = (await import('../controllers/extendedFeaturesController')).extendedFeaturesController;
@@ -64,7 +67,7 @@ after(() => {
 type Handler = (req: never, res: never, next: never) => Promise<unknown>;
 async function call(handler: Handler, viewer?: string, params: Record<string, string> = {}, query: Record<string, string> = {}, reqBody: unknown = {}) {
   let body: Record<string, any> = {};
-  let error: { status?: number; statusCode?: number; code?: string } | undefined;
+  let error: { status?: number; statusCode?: number; code?: string; extra?: unknown } | undefined;
   const req = { params, query, body: reqBody, user: viewer ? { sub: viewer } : undefined };
   await handler(req as never, { json: (b: Record<string, any>) => (body = b) } as never, ((e: typeof error) => (error = e)) as never);
   return { body, error };
@@ -103,6 +106,14 @@ it('direct link: 403 for strangers, open to the author and followers', async () 
   assert.equal((await open(FOLLOWER)).body.post.id, PRIVATE_POST.id);
   assert.equal((await open(ME)).body.post.id, PRIVATE_POST.id);
   assert.equal((await open(undefined, OPEN_POST.id)).body.post.id, OPEN_POST.id);
+});
+
+it('names the author of a private account, but never an anonymous author', async () => {
+  const priv = (await call(posts.getById, STRANGER, { id: PRIVATE_POST.id })).error;
+  assert.deepEqual(priv?.extra, { author: { id: ME, username: ME, name: '', avatar: null } });
+  const anon = (await call(posts.getById, STRANGER, { id: ANON_IN_CLUB.id })).error;
+  assert.equal(anon?.code, 'PRIVATE_COMMUNITY');
+  assert.deepEqual(anon?.extra, {});
 });
 
 it('highlights of a private account are empty for strangers', async () => {

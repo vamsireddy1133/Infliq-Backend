@@ -63,6 +63,7 @@ export function createErrorHandler(logger: Logger) {
     }
     if (err instanceof HttpError) {
       res.status(err.statusCode).json({
+        ...err.extra,
         success: false,
         code: err.code,
         error: err.message,
