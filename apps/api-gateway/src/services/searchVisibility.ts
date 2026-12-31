@@ -1,4 +1,4 @@
-import { getInternalServiceToken } from '@infliq/shared';
+import { getInternalServiceToken, type UserSummary } from '@infliq/shared';
 
 type Doc = Record<string, unknown>;
 
@@ -12,6 +12,26 @@ async function postInternal<T>(url: string, body: unknown): Promise<T> {
   });
   if (!res.ok) throw new Error(`${url} responded ${res.status}`);
   return (await res.json()) as T;
+}
+
+/**
+ * Newest posts for the index, private accounts included so their followers can still find them.
+ * Anonymous posts carry nothing that names the author.
+ */
+export async function loadPostsToIndex(
+  postsUrl: string,
+  loadSummaries: (ids: string[]) => Promise<Map<string, UserSummary>>
+): Promise<Doc[]> {
+  const res = await fetch(`${postsUrl}/internal/posts/query?limit=50`, {
+    headers: { 'x-internal-token': getInternalServiceToken() },
+    signal: AbortSignal.timeout(4000),
+  });
+  if (!res.ok) throw new Error(`Loading posts to index responded ${res.status}`);
+  const { posts } = (await res.json()) as { posts: Doc[] };
+  const authors = await loadSummaries(posts.filter((p) => !p.is_anonymous).map((p) => String(p.author_id)));
+  return posts.map((p) =>
+    p.is_anonymous ? { ...p, author_id: null, author: null } : { ...p, author: authors.get(String(p.author_id)) ?? null }
+  );
 }
 
 /** Posts this viewer may see, in the given order. goneIds are deleted, expired or no longer public. */

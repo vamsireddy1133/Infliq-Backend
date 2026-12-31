@@ -1161,7 +1161,7 @@ export const openApiSpec = {
         },
         responses: { '201': { description: 'Created' } },
       },
-      get: { tags: ['Posts, Stories & Media'], summary: 'List posts with filters (type, feedChannel, communityId, authorId, category). Each post includes taggedUsers[] { id, username, name, avatar, isVerified }', responses: { '200': { description: 'OK' } } },
+      get: { tags: ['Posts, Stories & Media'], summary: 'List posts with filters (type, feedChannel, communityId, authorId, category). Each post includes taggedUsers[] { id, username, name, avatar, isVerified }', description: 'Posts from private accounts are returned only to the author and accepted followers; send the access token when signed in. A page can hold fewer posts than limit: use hasMore, and move offset on by limit. The same rule applies to shorts, vision, ghost notes, hashtag, highlight, saved, liked and feed lists.', responses: { '200': { description: 'OK' } } },
     },
     '/api/posts/stories': { get: { tags: ['Posts, Stories & Media'], summary: 'List active 24h stories (own + following, sorted unseen-first with hasSeen)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
     '/api/posts/stories/archive': { get: { tags: ['Posts, Stories & Media'], 'x-new': true, summary: 'List owner expired/archived stories (Story Archive)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
@@ -1451,7 +1451,7 @@ export const openApiSpec = {
       get: { tags: ['Posts, Stories & Media'], 'x-new': true, summary: 'List authenticated user in-progress Vision videos with resume timestamps', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } },
     },
     '/api/vision/{id}': {
-      get: { tags: ['Posts, Stories & Media'], 'x-new': true, summary: 'View single Vision long video (HLS/CDN playback URLs, chapters, watchProgress & relatedVideos)', responses: { '200': { description: 'OK' } } },
+      get: { tags: ['Posts, Stories & Media'], 'x-new': true, summary: 'View single Vision long video (HLS/CDN playback URLs, chapters, watchProgress & relatedVideos)', responses: { '200': { description: 'OK' }, '403': { description: 'PRIVATE_ACCOUNT, FORBIDDEN or BLOCKED: the viewer may not see this post' }, '404': { description: 'Deleted, archived or expired' } } },
     },
     '/api/vision/{id}/progress': {
       post: {
@@ -1617,7 +1617,7 @@ export const openApiSpec = {
     '/api/posts/ghost-notes': { get: { tags: ['Posts, Stories & Media'], summary: 'List Ghost Notes', responses: { '200': { description: 'OK' } } } },
     '/api/posts/archived': { get: { tags: ['Posts, Stories & Media'], summary: 'List archived posts (Tools -> Saved & archived)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'OK' } } } },
     '/api/posts/{id}': {
-      get: { tags: ['Posts, Stories & Media'], summary: 'Get post detail with media, author & taggedUsers', responses: { '200': { description: 'OK' } } },
+      get: { tags: ['Posts, Stories & Media'], summary: 'Get post detail with media, author & taggedUsers', responses: { '200': { description: 'OK' }, '403': { description: 'PRIVATE_ACCOUNT, FORBIDDEN or BLOCKED: the viewer may not see this post' }, '404': { description: 'Deleted, archived or expired' } } },
       patch: {
         tags: ['Posts, Stories & Media'],
         summary: 'Edit post, toggle archive, or update engagement controls (hideLikeCount, hideShareCount, commentsDisabled)',

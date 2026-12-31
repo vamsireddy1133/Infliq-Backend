@@ -1,6 +1,6 @@
 import type { Request, Response, NextFunction } from 'express';
-import { getUserSummaries } from '@infliq/shared';
-import { ENGAGEMENT_SERVICE_URL, redis } from '../config';
+import { createPostViewerFilter, getUserSummaries } from '@infliq/shared';
+import { ENGAGEMENT_SERVICE_URL, redis, SOCIAL_SERVICE_URL } from '../config';
 import { TimelineModel } from '../models/timeline';
 import {
   fetchBlockedIds,
@@ -10,6 +10,9 @@ import {
   fetchPostsBatch,
   rebuildHomeTimeline,
 } from '../services/fanoutService';
+
+// Runs after the shared channel caches, which hold posts for every viewer
+const onlyViewable = createPostViewerFilter(redis, SOCIAL_SERVICE_URL);
 
 async function fetchEngagementMetrics(
   postIds: string[],
@@ -126,11 +129,14 @@ export const feedController = {
       let posts = Array.from(mergedMap.values())
         .sort((a, b) => new Date(String(b.created_at)).getTime() - new Date(String(a.created_at)).getTime())
         .slice(0, limit);
+      // Paging follows the stored timeline, so hidden posts must not end the feed early
+      const timelineCount = posts.length;
+      posts = await onlyViewable(posts, userId);
 
       // Instagram-style "For You" suggested public feed backfill for new/low-follow accounts
       // so posting 1 own post doesn't collapse the entire For You feed down to 1 item
       let isSuggestedFallback = false;
-      if ((posts.length === 0 && !timelineExists) || (offset === 0 && posts.length < limit && (followingCount ?? 0) === 0)) {
+      if ((timelineCount === 0 && !timelineExists) || (offset === 0 && posts.length < limit && (followingCount ?? 0) === 0)) {
         const { posts: publicPosts } = await fetchCachedChannelPosts({
           cacheKey: `feed:channel:explore:all:${offset}:${limit}`,
           limit,
@@ -138,7 +144,7 @@ export const feedController = {
           bypassCache: refresh,
         });
         const seenIds = new Set(posts.map((p) => String(p.id)));
-        const suggested = publicPosts.filter((p) => {
+        const candidates = publicPosts.filter((p) => {
           const id = String(p.id);
           if (seenIds.has(id)) return false;
           const authorId = String(p.author_id || '');
@@ -148,6 +154,7 @@ export const feedController = {
           if (p.type === 'story') return false;
           return true;
         });
+        const suggested = await onlyViewable(candidates, userId);
         if (suggested.length > 0) {
           posts = [...posts, ...suggested].slice(0, limit);
           source = posts.length === suggested.length ? 'suggested_for_you' : 'following_plus_suggested';
@@ -159,8 +166,8 @@ export const feedController = {
         success: true,
         source,
         isSuggestedFallback,
-        hasMore: posts.length === limit,
-        nextOffset: offset + posts.length,
+        hasMore: Math.max(timelineCount, posts.length) === limit,
+        nextOffset: offset + Math.max(timelineCount, posts.length),
         ...(followingCount !== undefined ? { followingCount } : {}),
         posts: await hydrateFeedPosts(posts, userId, req.headers.authorization),
       });
@@ -183,7 +190,10 @@ export const feedController = {
       });
       const viewerId = req.user?.sub;
       const blockedSet = viewerId ? await fetchBlockedIds(viewerId) : new Set<string>();
-      const visible = posts.filter((p) => !blockedSet.has(String(p.author_id || '')));
+      const visible = await onlyViewable(
+        posts.filter((p) => !blockedSet.has(String(p.author_id || ''))),
+        viewerId
+      );
       res.json({
         success: true,
         source: cached ? 'redis_cache' : 'upstream',
@@ -217,7 +227,10 @@ export const feedController = {
       });
       const viewerId = req.user?.sub;
       const blockedSet = viewerId ? await fetchBlockedIds(viewerId) : new Set<string>();
-      const visible = posts.filter((p) => !blockedSet.has(String(p.author_id || '')));
+      const visible = await onlyViewable(
+        posts.filter((p) => !blockedSet.has(String(p.author_id || ''))),
+        viewerId
+      );
       res.json({
         success: true,
         source: cached ? 'redis_cache' : 'upstream',
@@ -243,7 +256,10 @@ export const feedController = {
       });
       const viewerId = req.user?.sub;
       const blockedSet = viewerId ? await fetchBlockedIds(viewerId) : new Set<string>();
-      const visible = posts.filter((p) => !blockedSet.has(String(p.author_id || '')));
+      const visible = await onlyViewable(
+        posts.filter((p) => !blockedSet.has(String(p.author_id || ''))),
+        viewerId
+      );
       res.json({
         success: true,
         source: cached ? 'redis_cache' : 'upstream',
@@ -284,7 +300,10 @@ export const feedController = {
       });
       const viewerId = req.user?.sub;
       const blockedSet = viewerId ? await fetchBlockedIds(viewerId) : new Set<string>();
-      const visible = posts.filter((p) => !blockedSet.has(String(p.author_id || '')));
+      const visible = await onlyViewable(
+        posts.filter((p) => !blockedSet.has(String(p.author_id || ''))),
+        viewerId
+      );
       res.json({
         success: true,
         source: cached ? 'redis_cache' : 'upstream',
@@ -310,7 +329,10 @@ export const feedController = {
       });
       const viewerId = req.user?.sub;
       const blockedSet = viewerId ? await fetchBlockedIds(viewerId) : new Set<string>();
-      const visible = posts.filter((p) => !blockedSet.has(String(p.author_id || '')));
+      const visible = await onlyViewable(
+        posts.filter((p) => !blockedSet.has(String(p.author_id || ''))),
+        viewerId
+      );
       res.json({
         success: true,
         source: cached ? 'redis_cache' : 'upstream',
@@ -338,7 +360,10 @@ export const feedController = {
       });
       const viewerId = req.user?.sub;
       const blockedSet = viewerId ? await fetchBlockedIds(viewerId) : new Set<string>();
-      const visible = posts.filter((p) => !blockedSet.has(String(p.author_id || '')));
+      const visible = await onlyViewable(
+        posts.filter((p) => !blockedSet.has(String(p.author_id || ''))),
+        viewerId
+      );
       res.json({
         success: true,
         source: cached ? 'redis_cache' : 'upstream',

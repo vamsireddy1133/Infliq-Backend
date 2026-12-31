@@ -1,0 +1,70 @@
+import { createPostViewerFilter, getInternalServiceToken, HttpError } from '@infliq/shared';
+import { redis, SOCIAL_SERVICE_URL } from '../config';
+
+export const onlyViewable = createPostViewerFilter(redis, SOCIAL_SERVICE_URL);
+
+export async function fetchSocialIds(path: string): Promise<string[]> {
+  try {
+    const res = await fetch(`${SOCIAL_SERVICE_URL}${path}`, {
+      headers: { 'x-internal-token': getInternalServiceToken() },
+      signal: AbortSignal.timeout(3000),
+    });
+    if (!res.ok) return [];
+    const data = (await res.json()) as { ids?: string[] };
+    return Array.isArray(data.ids) ? data.ids : [];
+  } catch {
+    return [];
+  }
+}
+
+async function checkSocialFlag(path: string, key: string): Promise<boolean> {
+  try {
+    const res = await fetch(`${SOCIAL_SERVICE_URL}${path}`, {
+      headers: { 'x-internal-token': getInternalServiceToken() },
+      signal: AbortSignal.timeout(3000),
+    });
+    if (!res.ok) return false;
+    const data = (await res.json()) as Record<string, unknown>;
+    return Boolean(data[key]);
+  } catch {
+    return false;
+  }
+}
+
+export async function assertCanAccessPost(post: Record<string, unknown>, viewerId?: string): Promise<void> {
+  const authorId = String(post.author_id);
+  const isOwner = Boolean(viewerId && viewerId === authorId);
+  if (isOwner) return;
+
+  // Archived posts are strictly owner-only
+  if (post.is_archived) {
+    throw new HttpError(404, 'Post not found', 'NOT_FOUND');
+  }
+
+  // Expired stories / ephemeral posts are hidden from non-owners
+  if (post.expires_at && new Date(String(post.expires_at)).getTime() <= Date.now()) {
+    throw new HttpError(404, 'Post has expired', 'EXPIRED');
+  }
+
+  // Private posts are strictly owner-only
+  if (post.visibility === 'private') {
+    throw new HttpError(403, 'This post is private', 'FORBIDDEN');
+  }
+
+  // Bidirectional block check
+  if (viewerId) {
+    const blocked = await checkSocialFlag(`/internal/social/is-blocked?userA=${viewerId}&userB=${authorId}`, 'blocked');
+    if (blocked) throw new HttpError(403, 'Access denied', 'BLOCKED');
+  }
+
+  // Followers-only posts require an accepted follow
+  if (post.visibility === 'followers') {
+    if (!viewerId) throw new HttpError(403, 'Follow this account to view this post', 'FORBIDDEN');
+    const following = await checkSocialFlag(`/internal/social/is-following?followerId=${viewerId}&followingId=${authorId}`, 'following');
+    if (!following) throw new HttpError(403, 'Follow this account to view this post', 'FORBIDDEN');
+  }
+  // Private accounts and private communities: only accepted followers and members
+  if ((await onlyViewable([post], viewerId)).length === 0) {
+    throw new HttpError(403, 'You do not have access to this post', 'PRIVATE_ACCOUNT');
+  }
+}

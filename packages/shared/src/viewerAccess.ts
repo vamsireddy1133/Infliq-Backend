@@ -1,4 +1,7 @@
-import type { UserSummary } from '@infliq/shared';
+import type Redis from 'ioredis';
+import { getInternalServiceToken } from './jwt';
+import type { UserSummary } from './types';
+import { getUserSummaries } from './userSummaryCache';
 
 type PostRow = Record<string, unknown>;
 
@@ -37,4 +40,30 @@ export async function filterViewablePosts<T extends PostRow>(posts: T[], viewerI
     const author = summaries.get(authorId);
     return Boolean(author) && (!author!.isPrivate || following.has(authorId));
   });
+}
+
+async function socialGet<T>(url: string): Promise<T | null> {
+  try {
+    const res = await fetch(url, {
+      headers: { 'x-internal-token': getInternalServiceToken() },
+      signal: AbortSignal.timeout(3000),
+    });
+    return res.ok ? ((await res.json()) as T) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The filter every service uses to remove posts from private accounts and communities the viewer cannot see. */
+export function createPostViewerFilter(redis: Redis, socialServiceUrl: string) {
+  const deps: ViewerAccessDeps = {
+    loadSummaries: (ids) => getUserSummaries(redis, ids),
+    loadFollowingIds: async (viewerId) =>
+      (await socialGet<{ ids?: string[] }>(`${socialServiceUrl}/internal/social/following-ids/${viewerId}`))?.ids ?? [],
+    checkCommunity: async (communityId, userId) =>
+      (await socialGet<{ isPrivate: boolean; isMember: boolean }>(
+        `${socialServiceUrl}/internal/social/communities/${communityId}/member/${userId}`
+      )) ?? { isPrivate: false, isMember: false, failed: true },
+  };
+  return <T extends PostRow>(posts: T[], viewerId?: string): Promise<T[]> => filterViewablePosts(posts, viewerId, deps);
 }

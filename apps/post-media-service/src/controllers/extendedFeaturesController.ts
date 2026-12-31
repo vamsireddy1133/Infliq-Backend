@@ -6,6 +6,7 @@ import { MediaModel } from '../models/media';
 import { createPostSchema, extractHashtagsFromText, PostModel, resolveAudioTrack } from '../models/post';
 import { createDebateSchema } from '../models/debate';
 import { attachTaggedUsers } from '../models/taggedUsers';
+import { onlyViewable } from '../services/postAccess';
 
 const createHighlightSchema = z.object({
   title: z.string().min(1).max(80),
@@ -250,7 +251,8 @@ export const extendedFeaturesController = {
         success: true,
         tag,
         isFollowing: Boolean(followingRow),
-        posts: await hydrateSimplePosts(posts, viewerId),
+        posts: await hydrateSimplePosts(await onlyViewable(posts, viewerId), viewerId),
+        hasMore: posts.length === limit,
       });
     } catch (err) {
       next(err);
@@ -320,6 +322,11 @@ export const extendedFeaturesController = {
   async listUserHighlights(req: Request, res: Response, next: NextFunction) {
     try {
       const userId = assertUuid(req.params.userId, 'userId');
+      // Titles and covers are private too, so check the account before loading anything
+      if ((await onlyViewable([{ author_id: userId }], req.user?.sub)).length === 0) {
+        res.json({ success: true, highlights: [] });
+        return;
+      }
       const rows = (await db('story_highlights')
         .where({ user_id: userId })
         .orderBy('created_at', 'desc')

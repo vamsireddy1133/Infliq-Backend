@@ -6,7 +6,7 @@ import express from 'express';
 import { apiVersionMiddleware } from '../middlewares/apiVersion';
 import { CircuitBreaker, type CallOutcome } from '../services/circuitBreaker';
 import { createResilientProxy } from '../services/resilientProxy';
-import { keepActiveUsers, loadVisiblePosts } from '../services/searchVisibility';
+import { keepActiveUsers, loadPostsToIndex, loadVisiblePosts } from '../services/searchVisibility';
 
 const listen = (handler: http.RequestListener) =>
   new Promise<{ url: string; close: () => void }>((resolve) => {
@@ -178,6 +178,19 @@ describe('search visibility', () => {
     const users = await keepActiveUsers(auth.url, [{ id: 'a', username: 'old', bio: 'x' }, { id: 'b' }, { id: 'gone' }]);
     auth.close();
     assert.deepEqual(users, [{ id: 'a', username: 'new', bio: 'x', name: 'A', avatar: null, isVerified: true, isPrivate: true }]);
+  });
+
+  it('indexes posts with their author but never names anonymous authors', async () => {
+    const posts = await listen((_req, res) =>
+      res.end(JSON.stringify({ posts: [{ id: '1', author_id: 'a' }, { id: '2', author_id: 'a', is_anonymous: true }] }))
+    );
+    const a = { id: 'a', username: 'ann', name: 'Ann', avatar: null, isVerified: false, accountStatus: 'active' };
+    const docs = await loadPostsToIndex(posts.url, async () => new Map([['a', a]]));
+    posts.close();
+    assert.deepEqual(docs, [
+      { id: '1', author_id: 'a', author: a },
+      { id: '2', author_id: null, author: null, is_anonymous: true },
+    ]);
   });
 
   it('fails instead of returning unchecked posts', async () => {

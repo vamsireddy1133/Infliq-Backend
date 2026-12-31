@@ -1,5 +1,5 @@
 import type { Request, Response, NextFunction } from 'express';
-import { assertUuid, getInternalServiceToken, getUserSummaries, HttpError, KAFKA_TOPICS } from '@infliq/shared';
+import { assertUuid, createPostViewerFilter, getInternalServiceToken, getUserSummaries, HttpError, KAFKA_TOPICS } from '@infliq/shared';
 import { kafkaProducer, logger, POSTS_SERVICE_URL, redis } from '../config';
 import {
   batchMetricsSchema,
@@ -10,6 +10,8 @@ import {
 } from '../models/interaction';
 
 const SOCIAL_SERVICE_URL = (process.env.SOCIAL_SERVICE_URL || 'http://social-graph-service:3002').replace(/\/$/, '');
+
+const onlyViewable = createPostViewerFilter(redis, SOCIAL_SERVICE_URL);
 
 async function resolvePostMeta(
   postId: string
@@ -173,7 +175,7 @@ export const interactionController = {
         });
         if (batchRes.ok) {
           const data = (await batchRes.json()) as { posts?: Array<Record<string, unknown>> };
-          for (const p of data.posts || []) {
+          for (const p of await onlyViewable(data.posts || [], userId)) {
             postsMap.set(String(p.id), p);
           }
         }
@@ -227,7 +229,7 @@ export const interactionController = {
         });
         if (batchRes.ok) {
           const data = (await batchRes.json()) as { posts?: Array<Record<string, unknown>> };
-          for (const p of data.posts || []) postsMap.set(String(p.id), p);
+          for (const p of await onlyViewable(data.posts || [], userId)) postsMap.set(String(p.id), p);
         }
       } catch {
         // non-fatal

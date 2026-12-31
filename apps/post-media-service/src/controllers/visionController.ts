@@ -4,6 +4,7 @@ import { assertUuid, getUserSummaries, HttpError, KAFKA_TOPICS } from '@infliq/s
 import { db, kafkaProducer, logger, mediaQueue, redis } from '../config';
 import { MediaModel } from '../models/media';
 import { extractHashtagsFromText, PostModel } from '../models/post';
+import { assertCanAccessPost, onlyViewable } from '../services/postAccess';
 
 const createVisionSchema = z.object({
   title: z.string().trim().min(2).max(200),
@@ -216,8 +217,8 @@ export const visionController = {
       }
 
       const rows = (await query.limit(limit).offset(offset)) as Array<Record<string, unknown>>;
-      const videos = await hydrateVisionList(rows, req.user?.sub);
-      res.json({ success: true, count: videos.length, videos });
+      const videos = await hydrateVisionList(await onlyViewable(rows, req.user?.sub), req.user?.sub);
+      res.json({ success: true, count: videos.length, videos, hasMore: rows.length === limit });
     } catch (err) {
       next(err);
     }
@@ -235,7 +236,7 @@ export const visionController = {
         .orderBy('wp.updated_at', 'desc')
         .limit(limit)) as Array<Record<string, unknown>>;
 
-      const videos = await hydrateVisionList(rows, req.user!.sub);
+      const videos = await hydrateVisionList(await onlyViewable(rows, req.user!.sub), req.user!.sub);
       res.json({ success: true, count: videos.length, videos });
     } catch (err) {
       next(err);
@@ -250,10 +251,7 @@ export const visionController = {
       if (!post) throw new HttpError(404, 'Vision video not found', 'NOT_FOUND');
 
       const viewerId = req.user?.sub;
-      const isOwner = Boolean(viewerId && String(post.author_id) === viewerId);
-      if (!isOwner && (post.is_archived || post.visibility === 'private')) {
-        throw new HttpError(403, 'You do not have access to this video', 'FORBIDDEN');
-      }
+      await assertCanAccessPost(post, viewerId);
 
       const [hydrated] = await hydrateVisionList([post], viewerId);
 
@@ -262,8 +260,8 @@ export const visionController = {
         .where({ type: 'vision', status: 'published', is_archived: false, visibility: 'public' })
         .andWhereNot({ id })
         .orderByRaw(post.category ? 'CASE WHEN LOWER(category) = LOWER(?) THEN 0 ELSE 1 END, views_count DESC, created_at DESC' : 'views_count DESC, created_at DESC', post.category ? [post.category] : [])
-        .limit(8)) as Array<Record<string, unknown>>;
-      const relatedVideos = await hydrateVisionList(relatedRows, viewerId);
+        .limit(24)) as Array<Record<string, unknown>>;
+      const relatedVideos = await hydrateVisionList((await onlyViewable(relatedRows, viewerId)).slice(0, 8), viewerId);
 
       res.json({ success: true, video: hydrated, relatedVideos });
     } catch (err) {
@@ -280,6 +278,8 @@ export const visionController = {
 
       const post = await db('posts').where({ id, type: 'vision', status: 'published' }).first();
       if (!post) throw new HttpError(404, 'Vision video not found', 'NOT_FOUND');
+
+      await assertCanAccessPost(post, userId);
 
       const totalDuration = durationSeconds || Number(post.duration_seconds || 0);
       const completed = totalDuration > 0 && positionSeconds >= Math.floor(totalDuration * 0.95);

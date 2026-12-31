@@ -7,3 +7,4 @@ export * from './db';
 export * from './queue';
 export * from './kafka';
 export * from './http';
+export * from './viewerAccess';

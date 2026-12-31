@@ -1,7 +1,6 @@
 import { it } from 'node:test';
 import assert from 'node:assert/strict';
-import type { UserSummary } from '@infliq/shared';
-import { filterViewablePosts, type ViewerAccessDeps } from '../services/viewerAccess';
+import { filterViewablePosts, type UserSummary, type ViewerAccessDeps } from '@infliq/shared';
 
 const user = (id: string, isPrivate: boolean): UserSummary => ({ id, username: id, name: id, avatar: null, isVerified: false, isPrivate, accountStatus: 'active' });
 const deps: ViewerAccessDeps = {

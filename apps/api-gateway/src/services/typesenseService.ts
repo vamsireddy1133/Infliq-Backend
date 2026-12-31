@@ -1,5 +1,6 @@
-import { logger, serviceTargets } from '../config';
-import { keepActiveUsers, loadCommunities, loadVisiblePosts } from './searchVisibility';
+import { getUserSummaries } from '@infliq/shared';
+import { logger, redis, serviceTargets } from '../config';
+import { keepActiveUsers, loadCommunities, loadPostsToIndex, loadVisiblePosts } from './searchVisibility';
 
 const TYPESENSE_URL = (process.env.TYPESENSE_URL || '').replace(/\/$/, '');
 const TYPESENSE_API_KEY = process.env.TYPESENSE_API_KEY || 'infliq-typesense-prod-key-2026';
@@ -155,9 +156,10 @@ export async function syncTypesenseIndex(): Promise<{ users: number; posts: numb
       fetch(`${serviceTargets.auth}/api/users?limit=100&excludeSelf=false`, { signal: AbortSignal.timeout(4000) })
         .then((r) => (r.ok ? r.json() : { users: [] }))
         .catch(() => ({ users: [] })),
-      fetch(`${serviceTargets.posts}/api/posts?limit=50`, { signal: AbortSignal.timeout(4000) })
-        .then((r) => (r.ok ? r.json() : { posts: [] }))
-        .catch(() => ({ posts: [] })),
+      loadPostsToIndex(serviceTargets.posts, (ids) => getUserSummaries(redis, ids, { authServiceUrl: serviceTargets.auth })).catch((err) => {
+        logger.warn('Typesense post sync skipped', { error: err instanceof Error ? err.message : String(err) });
+        return [];
+      }),
       fetch(`${serviceTargets.social}/api/social/communities?limit=100`, { signal: AbortSignal.timeout(4000) })
         .then((r) => (r.ok ? r.json() : { communities: [] }))
         .catch(() => ({ communities: [] })),
@@ -175,7 +177,7 @@ export async function syncTypesenseIndex(): Promise<{ users: number; posts: numb
       verifiedRank: u.isVerified ? 10 : 1,
     }));
 
-    const postDocs = ((postsData as { posts?: Array<Record<string, unknown>> }).posts || []).map((p) => {
+    const postDocs = postsData.map((p) => {
       const author = (p.author as Record<string, unknown> | null) || null;
       const hashtags = Array.isArray(p.hashtags) ? (p.hashtags as unknown[]).map(String) : [];
       return {

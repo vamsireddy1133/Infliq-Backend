@@ -147,20 +147,22 @@ export const requestAndPrivacyController = {
       if (p.whoCanComment !== undefined) fields.who_can_comment = p.whoCanComment;
       if (p.whoCanTag !== undefined) fields.who_can_tag = p.whoCanTag;
 
-      const updated = await RequestAndPrivacyModel.updatePrivacy(req.user!.sub, fields);
-
-      // Sync privateAccount to auth-user-service so users.is_private and user:summary stay consistent
+      // Post visibility reads the account record, so report failure instead of showing a private account that is still public
       if (p.privateAccount !== undefined) {
-        fetch(`${AUTH_SERVICE_URL}/internal/users/${req.user!.sub}/privacy`, {
+        const synced = await fetch(`${AUTH_SERVICE_URL}/internal/users/${req.user!.sub}/privacy`, {
           method: 'PATCH',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-internal-token': getInternalServiceToken(),
-          },
+          headers: { 'Content-Type': 'application/json', 'x-internal-token': getInternalServiceToken() },
           body: JSON.stringify({ isPrivate: p.privateAccount }),
-          signal: AbortSignal.timeout(3000),
-        }).catch((err) => logger.warn('Failed to sync privacy to auth-user-service', { error: err instanceof Error ? err.message : String(err) }));
+          signal: AbortSignal.timeout(5000),
+        })
+          .then((r) => r.ok)
+          .catch(() => false);
+        if (!synced) {
+          logger.error('Failed to sync privacy to auth-user-service', { userId: req.user!.sub });
+          throw new HttpError(503, 'Could not update account privacy. Please try again.', 'PRIVACY_UPDATE_FAILED');
+        }
       }
+      const updated = await RequestAndPrivacyModel.updatePrivacy(req.user!.sub, fields);
 
       res.json({ success: true, privacy: formatPrivacy(updated) });
     } catch (err) {

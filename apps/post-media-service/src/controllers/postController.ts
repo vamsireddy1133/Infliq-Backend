@@ -5,35 +5,7 @@ import { kafkaProducer, logger, redis, SOCIAL_SERVICE_URL } from '../config';
 import { MediaModel } from '../models/media';
 import { createPostSchema, extractHashtagsFromText, PostModel, resolveAudioTrack, updatePostSchema } from '../models/post';
 import { attachTaggedUsers } from '../models/taggedUsers';
-import { filterViewablePosts } from '../services/viewerAccess';
-
-async function fetchSocialIds(path: string): Promise<string[]> {
-  try {
-    const res = await fetch(`${SOCIAL_SERVICE_URL}${path}`, {
-      headers: { 'x-internal-token': getInternalServiceToken() },
-      signal: AbortSignal.timeout(3000),
-    });
-    if (!res.ok) return [];
-    const data = (await res.json()) as { ids?: string[] };
-    return Array.isArray(data.ids) ? data.ids : [];
-  } catch {
-    return [];
-  }
-}
-
-async function checkSocialFlag(path: string, key: string): Promise<boolean> {
-  try {
-    const res = await fetch(`${SOCIAL_SERVICE_URL}${path}`, {
-      headers: { 'x-internal-token': getInternalServiceToken() },
-      signal: AbortSignal.timeout(3000),
-    });
-    if (!res.ok) return false;
-    const data = (await res.json()) as Record<string, unknown>;
-    return Boolean(data[key]);
-  } catch {
-    return false;
-  }
-}
+import { assertCanAccessPost, fetchSocialIds, onlyViewable } from '../services/postAccess';
 
 async function checkCommunityMembership(communityId: string, userId: string): Promise<{ exists: boolean; isPrivate: boolean; isMember: boolean; failed?: boolean }> {
   try {
@@ -97,49 +69,6 @@ async function hydratePosts(
       commentsDisabled: Boolean(p.comments_disabled),
     };
   });
-}
-
-/** Removes posts from private accounts the viewer does not follow and private communities they have not joined. */
-function onlyViewable(posts: Array<Record<string, unknown>>, viewerId?: string) {
-  return filterViewablePosts(posts, viewerId, {
-    loadSummaries: (ids) => getUserSummaries(redis, ids),
-    loadFollowingIds: (id) => fetchSocialIds(`/internal/social/following-ids/${id}`),
-    checkCommunity: (communityId, userId) => checkCommunityMembership(communityId, userId),
-  });
-}
-
-async function assertCanAccessPost(post: Record<string, unknown>, viewerId?: string): Promise<void> {
-  const authorId = String(post.author_id);
-  const isOwner = Boolean(viewerId && viewerId === authorId);
-  if (isOwner) return;
-
-  // Archived posts are strictly owner-only
-  if (post.is_archived) {
-    throw new HttpError(404, 'Post not found', 'NOT_FOUND');
-  }
-
-  // Expired stories / ephemeral posts are hidden from non-owners
-  if (post.expires_at && new Date(String(post.expires_at)).getTime() <= Date.now()) {
-    throw new HttpError(404, 'Post has expired', 'EXPIRED');
-  }
-
-  // Private posts are strictly owner-only
-  if (post.visibility === 'private') {
-    throw new HttpError(403, 'This post is private', 'FORBIDDEN');
-  }
-
-  // Bidirectional block check
-  if (viewerId) {
-    const blocked = await checkSocialFlag(`/internal/social/is-blocked?userA=${viewerId}&userB=${authorId}`, 'blocked');
-    if (blocked) throw new HttpError(403, 'Access denied', 'BLOCKED');
-  }
-
-  // Followers-only posts require an accepted follow
-  if (post.visibility === 'followers') {
-    if (!viewerId) throw new HttpError(403, 'Follow this account to view this post', 'FORBIDDEN');
-    const following = await checkSocialFlag(`/internal/social/is-following?followerId=${viewerId}&followingId=${authorId}`, 'following');
-    if (!following) throw new HttpError(403, 'Follow this account to view this post', 'FORBIDDEN');
-  }
 }
 
 export const postController = {
@@ -275,7 +204,7 @@ export const postController = {
         limit,
         offset,
       });
-      res.json({ success: true, posts: await hydratePosts(posts, viewerId) });
+      res.json({ success: true, posts: await hydratePosts(await onlyViewable(posts, viewerId), viewerId), hasMore: posts.length === limit });
     } catch (err) {
       next(err);
     }
@@ -373,7 +302,7 @@ export const postController = {
       const limit = Math.min(Number(req.query.limit || 20), 50);
       const offset = Math.max(Number(req.query.offset || 0), 0);
       const posts = await PostModel.listFiltered({ type: 'short', excludeAuthorIds, limit, offset });
-      res.json({ success: true, shorts: await hydratePosts(posts, viewerId) });
+      res.json({ success: true, shorts: await hydratePosts(await onlyViewable(posts, viewerId), viewerId), hasMore: posts.length === limit });
     } catch (err) {
       next(err);
     }
@@ -387,7 +316,7 @@ export const postController = {
       const offset = Math.max(Number(req.query.offset || 0), 0);
       const category = req.query.category ? String(req.query.category) : undefined;
       const posts = await PostModel.listFiltered({ type: 'vision', category, excludeAuthorIds, limit, offset });
-      res.json({ success: true, videos: await hydratePosts(posts, viewerId) });
+      res.json({ success: true, videos: await hydratePosts(await onlyViewable(posts, viewerId), viewerId), hasMore: posts.length === limit });
     } catch (err) {
       next(err);
     }
@@ -400,7 +329,7 @@ export const postController = {
       const limit = Math.min(Number(req.query.limit || 20), 50);
       const offset = Math.max(Number(req.query.offset || 0), 0);
       const posts = await PostModel.listFiltered({ type: 'ghost_note', excludeAuthorIds, limit, offset });
-      res.json({ success: true, ghostNotes: await hydratePosts(posts, viewerId) });
+      res.json({ success: true, ghostNotes: await hydratePosts(await onlyViewable(posts, viewerId), viewerId), hasMore: posts.length === limit });
     } catch (err) {
       next(err);
     }
