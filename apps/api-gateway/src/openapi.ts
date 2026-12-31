@@ -543,7 +543,7 @@ export const openApiSpec = {
             },
           },
         },
-        responses: { '200': { description: 'OK' } },
+        responses: { '200': { description: 'OK' }, '503': { description: 'PRIVACY_UPDATE_FAILED: privateAccount could not be changed and nothing was saved. Try again.' } },
       },
     },
     '/api/social/communities': {
